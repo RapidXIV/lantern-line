@@ -47,5 +47,10 @@
   "callEarly": "Wave called early",
   "packIncoming": "Pack incoming",
   "braceOn": "Brace",
-  "gateRefused": "Gate needs a straight wall"
+  "gateRefused": "Gate needs a straight wall",
+  "weltTip": "Welt — where waves break through. Can't be attacked.",
+  "weltRefuse": "Welts can't be attacked",
+  "mortarAuto": "Mortar fires automatically",
+  "riggersIdle": "Riggers idle",
+  "flareTooFar": "Flare only reaches the ground near the Stake"
 }

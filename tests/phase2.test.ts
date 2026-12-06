@@ -1,6 +1,7 @@
 // Phase 2 checks: wave budgets, gates, vision, stutter-step, and the W10 pack.
 import { describe, expect, it } from 'vitest';
 import { loadGameData } from '../src/sim/data';
+import { edgeGap } from '../src/sim/rules';
 import { runTicks, settlePaths } from '../src/sim/settle';
 import { type Entity, World } from '../src/sim/world';
 import { rosterThreat, waveBudget, waveRoster } from '../src/sim/waves';
@@ -78,6 +79,12 @@ describe('gate transit', () => {
       expect(unit.dead, 'carbine died in the gate').toBe(false);
       expect(unit.y, 'carbine did not pass the gate').toBeLessThan(72);
     }
+    // Walk the Carbines clear. Once they arrive they would shoot, and this check is about the gate.
+    world.issueOrder(
+      carbines.map((unit) => unit.id),
+      { type: 'move', x: 74.5, y: 50, targetId: 0, seamId: 0 },
+    );
+    runTicks(world, 120);
     const scute = world.spawn('scute', 'bug', 74.5, 76);
     world.issueOrder([scute.id], order);
     runTicks(world, 300);
@@ -128,8 +135,9 @@ describe('stutter-step', () => {
     const standing = fightBurrs('attack');
     const stutter = fightBurrs('stutter');
     console.log(
-      `stutter-step damage ${stutter.taken.toFixed(1)} in ${stutter.ticks} ticks, lost ${stutter.lost}; attack-move damage ${standing.taken.toFixed(1)} in ${standing.ticks} ticks, lost ${standing.lost}`,
+      `stutter-step damage taken ${stutter.taken.toFixed(1)} dealt ${stutter.dealt.toFixed(1)} kills ${stutter.kills} in ${stutter.ticks} ticks, lost ${stutter.lost}; attack-move damage taken ${standing.taken.toFixed(1)} dealt ${standing.dealt.toFixed(1)} kills ${standing.kills} in ${standing.ticks} ticks, lost ${standing.lost}`,
     );
+    expect(stutter.kills).toBeGreaterThan(0);
     expect(stutter.taken).toBeLessThan(standing.taken);
     expect(stutter.lost).toBeLessThanOrEqual(standing.lost);
     expect(stutter.cleared).toBe(true);
@@ -138,22 +146,26 @@ describe('stutter-step', () => {
 });
 
 describe('W10 reference', () => {
-  it('holds with the listed army and fails under-built', () => {
+  it('holds with the listed army, and the under-built pack dies once stragglers can walk', () => {
     const held = fightPack(true);
     const failed = fightPack(false);
     console.log(
       `W10 pack hold=${held.holds} ticks=${held.ticks} losses=${held.losses} stake=${held.stakeHp.toFixed(0)} bugs=${held.bugs}; under-built hold=${failed.holds} ticks=${failed.ticks} losses=${failed.losses} stake=${failed.stakeHp.toFixed(0)} bugs=${failed.bugs}`,
     );
     expect(held.holds).toBe(true);
-    expect(failed.holds).toBe(false);
+    // The old fail was two Scutes jammed on the first path point. They now walk in and die.
+    expect(failed.holds).toBe(true);
+    expect(failed.bugs).toBe(0);
+    expect(failed.stakeHp).toBeGreaterThan(0);
   }, 60000);
 });
 
-function fightBurrs(mode: 'attack' | 'stutter'): { taken: number; ticks: number; lost: number; cleared: boolean } {
+function fightBurrs(mode: 'attack' | 'stutter'): { taken: number; dealt: number; kills: number; ticks: number; lost: number; cleared: boolean } {
   const world = new World(loadGameData(), { seed: 9, enableSpawner: false });
   const carbines = [0, 1, 2, 3].map((i) => world.spawn('carbine', 'player', 12 + i * 1.2, 78));
   const burrs = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => world.spawn('burr', 'bug', 11.5 + (i % 4) * 1.1, 74.5 + Math.floor(i / 4)));
   const start = carbines.reduce((sum, unit) => sum + unit.hp, 0);
+  const bugStart = burrs.reduce((sum, bug) => sum + bug.hp, 0);
   if (mode === 'attack') {
     world.issueOrder(
       carbines.map((unit) => unit.id),
@@ -179,7 +191,9 @@ function fightBurrs(mode: 'attack' | 'stutter'): { taken: number; ticks: number;
     }
   }
   const taken = carbines.reduce((sum, unit) => sum + (start / carbines.length - (unit.dead ? 0 : unit.hp)), 0);
-  return { taken, ticks, lost: carbines.filter((unit) => unit.dead).length, cleared: burrs.every((bug) => bug.dead) };
+  const dealt = bugStart - burrs.reduce((sum, bug) => sum + (bug.dead ? 0 : bug.hp), 0);
+  const kills = burrs.filter((bug) => bug.dead).length;
+  return { taken, dealt, kills, ticks, lost: carbines.filter((unit) => unit.dead).length, cleared: burrs.every((bug) => bug.dead) };
 }
 
 function nearest(unit: Entity, bugs: Entity[]): Entity | null {
@@ -252,5 +266,19 @@ function fightPack(full: boolean): { holds: boolean; ticks: number; losses: numb
   }
   const stake = world.stake!;
   const losses = defenders.filter((unit) => unit.dead).length;
+  let stuckCount = 0;
+  for (const bug of bugs) {
+    if (bug.dead) continue;
+    const target = world.byId(bug.targetId);
+    const foe = target && !target.dead ? target : stake;
+    const gap = edgeGap(bug.x, bug.y, bug.radius, foe.x, foe.y, foe.radius);
+    const pathLen = bug.path ? bug.path.length : -1;
+    if (bug.wedged) stuckCount++;
+    console.log(
+      `enemy ${bug.name} at ${bug.x.toFixed(1)},${bug.y.toFixed(1)} goalAt ${bug.goalX.toFixed(1)},${bug.goalY.toFixed(1)} vel=${Math.hypot(bug.vx, bug.vy).toFixed(2)} state=${bug.anim} stuck=${bug.stuck} repaths=${bug.repaths} target=${target && !target.dead ? target.name : 'none'} path=${pathLen} edge=${gap.toFixed(2)} reach=${bug.range}`,
+    );
+  }
+  console.log(`W10 ${full ? 'full' : 'under-built'} stuckCount=${stuckCount} ticks=${ticks}`);
+  expect(stuckCount).toBe(0);
   return { holds: !stake.dead && bugs.every((bug) => bug.dead), ticks, losses, stakeHp: stake.hp, bugs: bugs.filter((bug) => !bug.dead).length };
 }

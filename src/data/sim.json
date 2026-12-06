@@ -10,10 +10,20 @@
   "clumpSpacing": 1.2,
   "rallyPulseSeconds": 1,
   "stuckSeconds": 1.5,
+  "progressTiles": 0.4,
+  "waypointArrive": 0.5,
   "whiffExtra": 0.25,
   "demolishConfirmSeconds": 2,
-  "constructRefund": 0.75,
+  "constructRefund": 1,
   "finishedRefund": 0,
+  "terrainRefund": 0.5,
   "defaultMoveCost": 1,
-  "structureWindup": 3
+  "structureWindup": 3,
+  "pathRadiusCap": 0.45,
+  "stopEpsilon": 0.05,
+  "acquireExtra": 4,
+  "acquireLeash": 8,
+  "orderRefreshTiles": 1,
+  "idleChipSeconds": 5,
+  "idleAlertSeconds": 15
 }

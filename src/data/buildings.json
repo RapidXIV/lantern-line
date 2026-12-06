@@ -98,6 +98,7 @@
       "cooldown": 34,
       "range": 6,
       "weapon": "kinetic",
+      "backswing": 8,
       "paths": {
         "hail": {
           "name": "Hail",
@@ -112,7 +113,8 @@
           "range": 7,
           "weapon": "hitscan",
           "sprite": "sconce_hail",
-          "targeting": "nearest"
+          "targeting": "nearest",
+          "backswing": 2
         },
         "lens": {
           "name": "Lens",
@@ -128,7 +130,8 @@
           "sprite": "sconce_lens",
           "beamTo": 40,
           "beamTicks": 90,
-          "sticky": true
+          "sticky": true,
+          "backswing": 0
         },
         "pitch": {
           "name": "Pitch",
@@ -147,7 +150,8 @@
           "poolDps": 8,
           "poolTicks": 90,
           "poolSlow": 0.3,
-          "targeting": "cluster"
+          "targeting": "cluster",
+          "backswing": 10
         }
       }
     },

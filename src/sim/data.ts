@@ -47,7 +47,7 @@ export interface UnitDef {
   prefersHigh?: boolean;
   /** Ticks of wind-up before the damage tick. The cooldown is measured damage to damage. */
   windup?: number;
-  /** Ticks the unit stays planted after a shot. A move order cuts this short. */
+  /** How long the attack picture lasts, in ticks. It does not delay the next shot or movement. */
   backswing?: number;
 }
 
@@ -95,6 +95,8 @@ export interface StructureDef {
   cooldown?: number;
   range?: number;
   weapon?: string;
+  /** How long the attack picture lasts, in ticks. It does not delay the next shot. */
+  backswing?: number;
   trains?: TrainDef[];
   paths?: Record<string, SconcePath>;
 }
@@ -121,6 +123,8 @@ export interface SconcePath {
   poolTicks?: number;
   poolSlow?: number;
   targeting?: string;
+  /** How long the attack picture lasts, in ticks. It does not delay the next shot. */
+  backswing?: number;
 }
 
 export interface GameData {

@@ -268,7 +268,7 @@
     {
       "id": "idle-rigger",
       "label": "Idle Rigger",
-      "description": "Cycle through idle Riggers.",
+      "description": "Select one Rigger that has been idle for 5 seconds, and center on it. Press again for the next.",
       "global": true,
       "defaults": {
         "mnemonic": [{ "match": "code", "key": "F1" }],
@@ -288,7 +288,7 @@
     {
       "id": "select-army",
       "label": "Select army",
-      "description": "Select every Gaff and Carbine on the map. F2.",
+      "description": "Select every Gaff, Carbine, Mortar, and Sighter. Riggers stay out. F2.",
       "global": true,
       "defaults": {
         "mnemonic": [{ "match": "code", "key": "F2" }],

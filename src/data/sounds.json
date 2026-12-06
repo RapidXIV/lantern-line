@@ -8,6 +8,7 @@
     "ui.move_marker": { "file": "audio/sfx/ui/ui_move_marker.ogg", "volume": 0.32, "channel": "sfx", "cooldown": 0.02, "maxVoices": 4 },
     "ui.train_complete": { "file": "audio/sfx/ui/ui_train_complete.ogg", "volume": 0.45, "channel": "sfx", "cooldown": 0.05, "maxVoices": 2 },
     "ui.error": { "file": "", "volume": 0, "channel": "sfx", "cooldown": 0.08, "maxVoices": 1 },
+    "struct.flare": { "file": "audio/sfx/ui/ui_order_tick.ogg", "volume": 0.45, "channel": "sfx", "cooldown": 0.1, "maxVoices": 2 },
     "weapon.carbine.fire": { "file": "audio/sfx/weapons/weapon_carbine_fire.ogg", "volume": 0.22, "channel": "sfx", "cooldown": 0.02, "maxVoices": 4 },
     "weapon.carbine.impact": { "file": "audio/sfx/weapons/weapon_carbine_impact.ogg", "volume": 0.2, "channel": "sfx", "cooldown": 0.02, "maxVoices": 4 },
     "env.sinter.mine": { "file": "audio/sfx/environment/env_sinter_mine.ogg", "volume": 0.2, "channel": "sfx", "cooldown": 0.05, "maxVoices": 2 },

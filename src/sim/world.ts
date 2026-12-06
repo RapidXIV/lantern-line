@@ -1,7 +1,7 @@
 // Runs the match: mining, training, building, combat, and the wave director.
 import { type GameData, type SconcePath, type TrainDef, type UnitDef } from './data';
 import { resolveHit } from './damage';
-import { circleBlocked, idx, inBounds, nearestWalkable } from './grid';
+import { circleBlocked, circleHitsAabb, idx, inBounds, nearestWalkable } from './grid';
 import { segmentClear } from './pathfind';
 import { makeRng } from './rng';
 import { edgeGap, inWeaponRange } from './rules';
@@ -23,7 +23,9 @@ export type Kind =
   | 'sconce'
   | 'wattle'
   | 'gate'
-  | 'welt';
+  | 'welt'
+  | 'mortar'
+  | 'sighter';
 export type Team = 'player' | 'bug' | 'neutral';
 export type Anim = 'idle' | 'move' | 'mine' | 'attack' | 'death' | 'repair' | 'brace' | 'construction' | 'gather_sedge' | 'carry_idle' | 'carry_move' | 'carry_sedge_idle' | 'carry_sedge_move';
 export type Job = 'none' | 'toSeam' | 'mining' | 'waiting' | 'toStake' | 'dropping' | 'repair';
@@ -157,11 +159,27 @@ export interface Entity {
   windup: number;
   /** How many ticks the wind-up lasts. Read from the unit data. */
   windupMax: number;
-  /** Ticks left standing after a shot. A move order sets this to 0. */
+  /** Ticks left on the attack picture. A move order sets this to 0. It does not stop the unit. */
   backswing: number;
   backswingMax: number;
   /** Ticks spent without moving while a goal is set. A repath clears it. */
   stuck: number;
+  /** How many fresh paths this goal has asked for without the unit getting closer. */
+  repaths: number;
+  /** Closest this unit has been to its current goal. */
+  progress: number;
+  /** True when the last nudge could not find open ground. */
+  wedged: boolean;
+  /** Ticks this Rigger has spent with nothing to do. */
+  idleTicks: number;
+  /** Who last hit this Rigger. 0 if nobody has. */
+  retaliate: number;
+  /** Walking back to where a chase started. */
+  returning: boolean;
+  /** A camp bug gives up a chase at its leash. Wave bugs do not. */
+  camp: boolean;
+  /** This bug gave up on a target it could not reach and is going for the Stake. */
+  ignorePrey: boolean;
   hasRally: boolean;
   rallyX: number;
   rallyY: number;
@@ -286,6 +304,8 @@ export class World {
   sealText = '';
   /** Last reason a train was refused. Empty when the last train was accepted. */
   notice = '';
+  /** How many Riggers were idle long enough the last time we said so. */
+  idleAlerted = 0;
 
   private readonly rng: () => number;
   private readonly enableSpawner: boolean;
@@ -587,6 +607,14 @@ export class World {
       backswing: 0,
       backswingMax: 0,
       stuck: 0,
+      repaths: 0,
+      progress: Infinity,
+      wedged: false,
+      idleTicks: 0,
+      retaliate: 0,
+      returning: false,
+      camp: false,
+      ignorePrey: false,
       hasRally: false,
       rallyX: x,
       rallyY: y,
@@ -654,6 +682,50 @@ export class World {
 
   issueTrain(unit: string, count: number, buildingId = 0): void {
     this.pending.push({ kind: 'train', unit, count, buildingId: buildingId || undefined });
+  }
+
+  /** Queue icons, including trains pressed this frame that the tick has not committed yet. */
+  queueView(entity: Entity): ProdItem[] {
+    const live = entity.kind === 'stake' ? this.production : entity.queue;
+    const items = live.map((item) => ({ ...item }));
+    for (const cmd of this.pending) {
+      if (cmd.kind !== 'train') continue;
+      const onThis = cmd.buildingId ? cmd.buildingId === entity.id : entity.kind === 'stake';
+      if (!onThis) continue;
+      const train = entity.kind === 'stake' ? this.findTrain(cmd.unit) : this.trainOn(entity, cmd.unit);
+      if (!train) continue;
+      const add = Math.min(this.data.sim.productionQueueMax - items.length, Math.max(0, Math.floor(cmd.count)));
+      for (let n = 0; n < add; n++) items.push({ unit: train.unit, remaining: train.time, total: train.time, cost: train.cost });
+    }
+    return items;
+  }
+
+  /**
+   * The selected building that should take the next unit.
+   * Shortest queue wins. A tie goes to the one with the least time left.
+   * Returns 0 when none of them can train it.
+   */
+  bestTrainBuilding(unit: string, ids: number[]): number {
+    let best = 0;
+    let bestCount = Infinity;
+    let bestTime = Infinity;
+    for (const id of ids) {
+      const entity = this.index.get(id);
+      if (!entity || entity.dead || !entity.operational) continue;
+      const train = entity.kind === 'stake' ? this.findTrain(unit) : this.trainOn(entity, unit);
+      if (!train) continue;
+      const items = this.queueView(entity);
+      if (items.length >= this.data.sim.productionQueueMax) continue;
+      const timeLeft = items.reduce((sum, item) => sum + item.remaining, 0);
+      const shorter = items.length < bestCount;
+      const quicker = items.length === bestCount && timeLeft < bestTime;
+      if (shorter || quicker) {
+        best = entity.id;
+        bestCount = items.length;
+        bestTime = timeLeft;
+      }
+    }
+    return best;
   }
 
   issueCancel(index?: number, buildingId = 0): void {
@@ -731,6 +803,7 @@ export class World {
     this.rebuildHash();
     this.updateBurrs();
     this.updateJobs();
+    this.updateIdle();
     this.updateCombat();
     this.updateMovement();
     this.resolveCollisions();
@@ -832,7 +905,8 @@ export class World {
     for (const id of ids) {
       const e = this.index.get(id);
       if (!e || e.dead) continue;
-      if (e.kind !== 'rigger' && e.kind !== 'carbine' && e.kind !== 'gaff') continue;
+      if (e.kind !== 'rigger' && e.kind !== 'carbine' && e.kind !== 'gaff' && e.kind !== 'mortar' && e.kind !== 'sighter') continue;
+      if (e.kind === 'mortar' && order.type === 'attack') continue;
       if (e.team !== 'player') continue;
       units.push(e);
     }
@@ -842,10 +916,8 @@ export class World {
       return;
     }
     const clump = order.type === 'move' || order.type === 'attackMove' || order.type === 'patrol';
-    if (clump && !order.queue && units.every((unit) => this.sameDestination(unit, order))) {
-      for (const unit of units) this.shiftDestination(unit, order);
-      return;
-    }
+    // A click on the spot they are already walking to leaves the path and the facing alone.
+    if (clump && !order.queue && units.every((unit) => this.sameDestination(unit, order))) return;
     const slots = clump ? this.assignSlots(units, order.x, order.y) : [];
     const placed = this.withFormation(units, order);
     for (let i = 0; i < units.length; i++) {
@@ -857,16 +929,7 @@ export class World {
       }
       if (shaped.queue && u.orders.length > 0) {
         const last = u.orders[u.orders.length - 1];
-        if (this.samePoint(last, shaped)) {
-          if (u.orders.length === 1) this.shiftDestination(u, shaped);
-          else {
-            last.x = shaped.x;
-            last.y = shaped.y;
-            last.slotX = shaped.slotX;
-            last.slotY = shaped.slotY;
-          }
-          continue;
-        }
+        if (this.samePoint(last, shaped)) continue;
         if (u.orders.length < this.data.sim.orderQueueMax) u.orders.push(shaped);
         continue;
       }
@@ -886,24 +949,7 @@ export class World {
   private samePoint(a: Order, b: Order): boolean {
     if (a.type !== b.type) return false;
     if (a.type !== 'move' && a.type !== 'attackMove' && a.type !== 'patrol') return false;
-    return Math.hypot(a.x - b.x, a.y - b.y) <= 1.5;
-  }
-
-  /** A nearby click keeps the path and only moves the end point. Speed is left alone. */
-  private shiftDestination(u: Entity, order: Order): void {
-    const prev = u.orders[0];
-    const dx = order.x - prev.x;
-    const dy = order.y - prev.y;
-    u.windup = 0;
-    u.backswing = 0;
-    u.goalX += dx;
-    u.goalY += dy;
-    if (u.path && u.path.length > 0) {
-      const last = u.path[u.path.length - 1];
-      last.x += dx;
-      last.y += dy;
-    }
-    u.orders = [{ ...order, slotX: (prev.slotX ?? prev.x) + dx, slotY: (prev.slotY ?? prev.y) + dy, queue: false }];
+    return Math.hypot(a.x - b.x, a.y - b.y) <= this.data.sim.orderRefreshTiles;
   }
 
   /** Give each unit a free spot around the point. Closest unit to a spot gets it, so neighbours do not cross. */
@@ -1032,6 +1078,8 @@ export class World {
     u.targetId = 0;
     u.job = 'none';
     u.phase = 0;
+    u.chasing = false;
+    u.returning = false;
     if (order.type === 'move' || order.type === 'attackMove' || order.type === 'patrol' || order.type === 'gather' || order.type === 'return' || order.type === 'repair') {
       u.windup = 0;
       u.backswing = 0;
@@ -1094,11 +1142,19 @@ export class World {
     }
   }
 
+  /** How wide a body is while it is looking for a path. Wide bugs can use a 2-tile gap. */
+  private stepRadius(u: Entity): number {
+    const eased = Math.max(0.05, u.radius * 0.85);
+    return Math.min(eased, this.data.sim.pathRadiusCap);
+  }
+
   private setGoal(u: Entity, x: number, y: number): void {
-    const spot = this.nudge(x, y, u.radius, u.x, u.y);
+    const radius = this.stepRadius(u);
+    const spot = this.nudge(x, y, radius, u.x, u.y);
     u.goalX = spot.x;
     u.goalY = spot.y;
     u.hasGoal = true;
+    u.progress = Infinity;
     u.path = null;
     u.pathIndex = 0;
     u.anim = 'move';
@@ -1115,7 +1171,7 @@ export class World {
       gy: goal.y,
       ex: spot.x,
       ey: spot.y,
-      radius: Math.max(0.05, u.radius * 0.85),
+      radius: Math.max(0.05, radius),
     });
   }
 
@@ -1255,12 +1311,13 @@ export class World {
           u.chaseX = u.x;
           u.chaseY = u.y;
         }
-        if (Math.hypot(u.x - u.chaseX, u.y - u.chaseY) > u.leash) {
+        // Only a camp bug walks back. A wave bug keeps going.
+        if (u.camp && Math.hypot(u.x - u.chaseX, u.y - u.chaseY) > u.leash) {
           u.chasing = false;
           u.targetId = 0;
         } else {
           u.targetId = prey.id;
-          if (u.stopAtRange && inWeaponRange(u.x, u.y, u.radius, prey.x, prey.y, prey.radius, u.range)) {
+          if (this.bugInReach(u, prey)) {
             u.hasGoal = false;
             u.vx = 0;
             u.vy = 0;
@@ -1268,7 +1325,8 @@ export class World {
           }
           if (!inWeaponRange(u.x, u.y, u.radius, prey.x, prey.y, prey.radius, u.range)) {
             const c = this.strikePoint(u, prey);
-            if (!u.hasGoal || Math.hypot(u.goalX - c.x, u.goalY - c.y) > 0.8) this.setGoal(u, c.x, c.y);
+            const stalled = !u.hasGoal || u.repaths > 0;
+            if (stalled || Math.hypot(u.goalX - c.x, u.goalY - c.y) > 0.8) this.setGoal(u, c.x, c.y);
           }
           continue;
         }
@@ -1291,23 +1349,33 @@ export class World {
         continue;
       }
       const defendersLeft = this.entities.some((e) => !e.dead && e.team === 'player' && e.kind !== 'stake');
-      if (inWeaponRange(u.x, u.y, u.radius, stake.x, stake.y, stake.radius, u.range) && this.sees(u, stake)) {
+      const stalled = !u.hasGoal || u.repaths > 0;
+      if (this.bugInReach(u, stake) && this.sees(u, stake)) {
         u.targetId = stake.id;
         u.hasGoal = false;
         u.vx = 0;
         u.vy = 0;
-      } else if (!defendersLeft || !u.hasGoal || Math.hypot(u.goalX - stake.x, u.goalY - stake.y) > stake.radius + 2) {
-        const high = defendersLeft && u.prefersHigh ? this.nearbyPlateau(u) : null;
+      } else if (stalled || !defendersLeft || Math.hypot(u.goalX - stake.x, u.goalY - stake.y) > stake.radius + 2) {
+        const high = defendersLeft && u.prefersHigh && !u.ignorePrey ? this.nearbyPlateau(u) : null;
         if (high) this.setGoal(u, high.x, high.y);
         else {
           const c = this.strikePoint(u, stake);
-          if (!u.hasGoal || Math.hypot(u.goalX - c.x, u.goalY - c.y) > 0.8) this.setGoal(u, c.x, c.y);
+          if (stalled || !u.hasGoal || Math.hypot(u.goalX - c.x, u.goalY - c.y) > 0.8) this.setGoal(u, c.x, c.y);
         }
       }
     }
   }
 
+  /** True when the bug is clearly inside its reach, not merely touching the edge. */
+  private bugInReach(u: Entity, target: Entity): boolean {
+    if (!u.stopAtRange && u.range <= this.data.sim.stopEpsilon) {
+      return inWeaponRange(u.x, u.y, u.radius, target.x, target.y, target.radius, u.range);
+    }
+    return inWeaponRange(u.x, u.y, u.radius, target.x, target.y, target.radius, u.range - this.data.sim.stopEpsilon);
+  }
+
   private burrPrey(u: Entity): Entity | null {
+    if (u.ignorePrey) return null;
     let rigger: Entity | null = null;
     let riggerD = Infinity;
     let other: Entity | null = null;
@@ -1555,14 +1623,44 @@ export class World {
     return edgeGap(u.x, u.y, u.radius, target.x, target.y, target.radius) <= this.data.resources.standOff + this.data.resources.arriveSlack;
   }
 
+  /** Counts Riggers with nothing to do, and says so once they have sat for a while. */
+  private updateIdle(): void {
+    const alertAt = Math.round(this.data.sim.idleAlertSeconds * this.data.sim.tickHz);
+    let resting = 0;
+    for (const u of this.entities) {
+      if (u.dead || u.kind !== 'rigger') continue;
+      const idle = u.job === 'none' && u.orders.length === 0 && !u.hold && !u.hasGoal;
+      if (!idle) {
+        u.idleTicks = 0;
+        continue;
+      }
+      u.idleTicks++;
+      if (u.idleTicks >= alertAt) resting++;
+    }
+    if (resting > this.idleAlerted) {
+      this.idleAlerted = resting;
+      const stake = this.stake;
+      this.events.push({
+        kind: 'alert',
+        id: 'alert.idle',
+        x: stake?.x ?? 0,
+        y: stake?.y ?? 0,
+        text: `${resting} ${this.data.strings.riggersIdle}`,
+        fx: 0,
+        fy: 0,
+        tx: 0,
+        ty: 0,
+      });
+    }
+    if (resting < this.idleAlerted) this.idleAlerted = resting;
+  }
+
   private updateCombat(): void {
     for (const u of this.entities) {
       if (u.dead || !u.attacks || !u.operational) continue;
       if (u.cooldown > 0) u.cooldown--;
-      if (u.backswing > 0) {
-        u.backswing--;
-        u.wantsStop = true;
-      }
+      // The attack picture can still be playing. It does not hold the unit in place.
+      if (u.backswing > 0) u.backswing--;
       if (u.job === 'mining' || u.job === 'dropping' || u.job === 'waiting') continue;
       if (u.weapon === 'beam') {
         this.updateBeam(u);
@@ -1585,11 +1683,26 @@ export class World {
       const reached = inWeaponRange(u.x, u.y, u.radius, target.x, target.y, target.radius, u.range);
       const order = u.orders[0];
       const chasing = u.team === 'bug' || u.structure || order?.type === 'attack' || u.attackMove || u.hold || u.braced;
-      if (reached && chasing) u.wantsStop = true;
+      if (reached && (chasing || !order)) u.wantsStop = true;
       if (!reached) {
-        if (!u.structure && u.team !== 'bug' && (order?.type === 'attack' || u.attackMove) && !u.hold && !u.stopAtRange) {
-          const c = this.strikePoint(u, target);
-          if (!u.hasGoal || Math.hypot(c.x - u.goalX, c.y - u.goalY) > 1) this.setGoal(u, c.x, c.y);
+        const idle = u.orders.length === 0 && u.job === 'none';
+        const mayChase = !u.structure && u.kind !== 'mortar' && u.team !== 'bug' && !u.hold && !u.stopAtRange && !u.returning
+          && (order?.type === 'attack' || u.attackMove || idle || u.kind === 'rigger');
+        if (mayChase) {
+          if (!u.chasing) {
+            u.chasing = true;
+            u.chaseX = u.x;
+            u.chaseY = u.y;
+          }
+          if (Math.hypot(u.x - u.chaseX, u.y - u.chaseY) > this.data.sim.acquireLeash) {
+            u.chasing = false;
+            u.returning = true;
+            u.targetId = 0;
+            this.setGoal(u, u.chaseX, u.chaseY);
+          } else {
+            const c = this.strikePoint(u, target);
+            if (!u.hasGoal || Math.hypot(c.x - u.goalX, c.y - u.goalY) > 1) this.setGoal(u, c.x, c.y);
+          }
         }
         continue;
       }
@@ -1642,6 +1755,7 @@ export class World {
 
   private applyHit(u: Entity, target: Entity, damage: number): void {
     if (target.dead) return;
+    if (target.kind === 'rigger' && target.team === 'player' && u.team !== target.team) target.retaliate = u.id;
     target.hp -= resolveHit(
       { damage, weapon: u.weapon, bonusLight: u.bonusLight, bonusStructure: u.bonusStructure },
       { armor: target.armor, armorType: target.armorType },
@@ -1679,8 +1793,16 @@ export class World {
       return target && !target.dead ? target : null;
     }
     if (u.structure && u.targeting === 'cluster') return this.densest(u);
+    if (u.structure) return this.acquire(u, u.range, true);
     const order = u.orders[0];
+    // A plain move ignores enemies until it arrives, so stutter-step still works.
+    if (order?.type === 'move') return null;
+    if (u.returning) {
+      if (!u.hasGoal) u.returning = false;
+      else return null;
+    }
     if (order?.type === 'attack') {
+      if (u.kind === 'mortar') return null;
       const target = this.index.get(order.targetId);
       if (!target || target.dead) {
         this.finishOrder(u);
@@ -1688,9 +1810,15 @@ export class World {
       }
       return target;
     }
-    if (order?.type === 'move') return null;
-    if (u.attackMove) return this.acquire(u, u.sight, false);
-    if (u.autoAcquire && (u.hold || !u.hasGoal)) return this.acquire(u, u.range, true);
+    if (u.kind === 'rigger') {
+      const foe = this.index.get(u.retaliate);
+      if (!foe || foe.dead || !this.sees(u, foe)) return null;
+      const limit = u.range + this.data.sim.acquireExtra;
+      return inWeaponRange(u.x, u.y, u.radius, foe.x, foe.y, foe.radius, limit) ? foe : null;
+    }
+    if (u.kind === 'mortar') return this.acquire(u, u.range, true);
+    const idle = u.orders.length === 0 && u.job === 'none';
+    if (u.attackMove || u.hold || idle) return this.acquire(u, u.range + this.data.sim.acquireExtra, true);
     return null;
   }
 
@@ -1723,6 +1851,10 @@ export class World {
         }
         continue;
       }
+      if (!u.structure && this.centerInFootprint(u)) {
+        this.freeUnit(u);
+        if (u.team === 'bug') u.ignorePrey = true;
+      }
       if (u.hold || u.wantsStop || u.job === 'mining' || u.job === 'dropping' || u.job === 'waiting') {
         this.coast(u, true);
         if (u.hold || u.job === 'mining' || u.job === 'dropping' || u.job === 'waiting') {
@@ -1745,9 +1877,15 @@ export class World {
         ty = mouth.y;
       }
       const goalDist = Math.hypot(u.goalX - u.x, u.goalY - u.y);
-      const clear = segmentClear(this.grid, this.width, this.height, u.x, u.y, u.goalX, u.goalY, Math.max(0.05, u.radius * 0.85));
+      const clear = segmentClear(this.grid, this.width, this.height, u.x, u.y, u.goalX, u.goalY, this.stepRadius(u));
       if (!clear && u.path && u.path.length > 0) {
-        while (u.pathIndex < u.path.length - 1 && Math.hypot(u.path[u.pathIndex].x - u.x, u.path[u.pathIndex].y - u.y) < 0.2) {
+        while (u.pathIndex < u.path.length - 1) {
+          const wp = u.path[u.pathIndex];
+          const next = u.path[u.pathIndex + 1];
+          const here = Math.hypot(wp.x - u.x, wp.y - u.y);
+          const there = Math.hypot(next.x - u.x, next.y - u.y);
+          // Skip a point the unit is already standing on, and a point behind the next one.
+          if (here >= this.data.sim.waypointArrive && there >= here) break;
           u.pathIndex++;
         }
         const wp = u.path[Math.min(u.pathIndex, u.path.length - 1)];
@@ -1792,19 +1930,111 @@ export class World {
     }
   }
 
-  /** A unit that is not getting anywhere asks for a fresh path. */
+  /** A unit that is not getting anywhere asks for a fresh path, then steps out of the jam. */
   private noteProgress(u: Entity): void {
+    if (this.centerInFootprint(u)) {
+      this.freeUnit(u);
+      if (u.team === 'bug') u.ignorePrey = true;
+      u.repaths = 0;
+      return;
+    }
     if (!u.hasGoal || u.hold || u.braced || u.job === 'mining' || u.job === 'dropping' || u.job === 'waiting') {
       u.stuck = 0;
       return;
     }
-    const moved = Math.hypot(u.x - u.prevX, u.y - u.prevY);
-    if (moved < 0.02) u.stuck++;
-    else u.stuck = 0;
+    const dist = Math.hypot(u.x - u.goalX, u.y - u.goalY);
+    const gained = u.progress < Infinity && dist < u.progress - this.data.sim.progressTiles;
+    if (u.progress === Infinity) u.progress = dist;
+    if (gained) {
+      u.progress = dist;
+      u.stuck = 0;
+      u.repaths = 0;
+    } else u.stuck++;
     const limit = Math.max(1, Math.round(this.data.sim.stuckSeconds * this.data.sim.tickHz));
     if (u.stuck < limit) return;
     u.stuck = 0;
+    u.repaths++;
+    if (u.repaths >= 2) {
+      this.freeUnit(u);
+      if (u.team === 'bug') u.ignorePrey = true;
+      u.repaths = 0;
+      return;
+    }
     this.setGoal(u, u.goalX, u.goalY);
+  }
+
+  /** True when this unit's center sits on a building's tiles. */
+  private centerInFootprint(u: Entity): boolean {
+    return this.centerInFootprintAt(u.x, u.y);
+  }
+
+  private centerInFootprintAt(x: number, y: number): boolean {
+    for (const e of this.entities) {
+      if (e.dead || !e.structure || e.footW <= 0) continue;
+      if (e.kind === 'gate' && e.gateOpen) continue;
+      if (x >= e.tileX && x < e.tileX + e.footW && y >= e.tileY && y < e.tileY + e.footH) return true;
+    }
+    return false;
+  }
+
+  /** The nearest tile this body can stand on, outside the blocked rectangle when one is given. */
+  private nearestFree(u: Entity, block?: { x: number; y: number; w: number; h: number }): { x: number; y: number } | null {
+    const r = this.stepRadius(u);
+    const blocked = (x: number, y: number) => {
+      if (circleBlocked(this.grid, this.width, this.height, x, y, r)) return true;
+      if (block && circleHitsAabb(x, y, r, block.x, block.y, block.x + block.w, block.y + block.h)) return true;
+      if (this.centerInFootprintAt(x, y)) return true;
+      return false;
+    };
+    if (!blocked(u.x, u.y)) return { x: u.x, y: u.y };
+    for (let ring = 1; ring <= 16; ring++) {
+      const steps = ring * 8;
+      for (let i = 0; i < steps; i++) {
+        const ang = (i / steps) * Math.PI * 2;
+        const x = u.x + Math.cos(ang) * ring * 0.5;
+        const y = u.y + Math.sin(ang) * ring * 0.5;
+        if (!blocked(x, y)) return { x, y };
+      }
+    }
+    return null;
+  }
+
+  /** Move a trapped unit onto open ground and keep its destination. */
+  private freeUnit(u: Entity): void {
+    const spot = this.nearestFree(u);
+    if (!spot) {
+      u.wedged = true;
+      return;
+    }
+    u.x = spot.x;
+    u.y = spot.y;
+    u.prevX = spot.x;
+    u.prevY = spot.y;
+    u.vx = 0;
+    u.vy = 0;
+    u.wedged = false;
+    u.stuck = 0;
+    if (u.hasGoal) this.setGoal(u, u.goalX, u.goalY);
+  }
+
+  /** Anyone standing on a new building is pushed clear before the tiles close. */
+  private pushUnitsOut(tileX: number, tileY: number, fw: number, fh: number): void {
+    const block = { x: tileX, y: tileY, w: fw, h: fh };
+    for (const u of this.entities) {
+      if (u.dead || u.structure || u.speed <= 0) continue;
+      if (!circleHitsAabb(u.x, u.y, u.radius, tileX, tileY, tileX + fw, tileY + fh)) continue;
+      const spot = this.nearestFree(u, block);
+      if (!spot) {
+        u.wedged = true;
+        continue;
+      }
+      u.x = spot.x;
+      u.y = spot.y;
+      u.prevX = u.x;
+      u.prevY = u.y;
+      u.wedged = false;
+      if (u.hasGoal) this.setGoal(u, u.goalX, u.goalY);
+    }
   }
 
   /** True while a group move is still on its way. Spacing waits until the unit arrives. */
@@ -1920,15 +2150,16 @@ export class World {
   private integrate(u: Entity, hz: number): void {
     const nx = u.x + u.vx / hz;
     const ny = u.y + u.vy / hz;
-    if (u.ignoreCollision || u.phase > 0 || !circleBlocked(this.grid, this.width, this.height, nx, ny, u.radius)) {
-      if (!circleBlocked(this.grid, this.width, this.height, nx, ny, u.radius * 0.4)) {
+    const radius = this.stepRadius(u);
+    if (u.ignoreCollision || u.phase > 0 || !circleBlocked(this.grid, this.width, this.height, nx, ny, radius)) {
+      if (!circleBlocked(this.grid, this.width, this.height, nx, ny, radius * 0.4)) {
         u.x = nx;
         u.y = ny;
         return;
       }
     }
-    if (!circleBlocked(this.grid, this.width, this.height, nx, u.y, u.radius)) u.x = nx;
-    else if (!circleBlocked(this.grid, this.width, this.height, u.x, ny, u.radius)) u.y = ny;
+    if (!circleBlocked(this.grid, this.width, this.height, nx, u.y, radius)) u.x = nx;
+    else if (!circleBlocked(this.grid, this.width, this.height, u.x, ny, radius)) u.y = ny;
   }
 
   private separation(u: Entity): { x: number; y: number } {
@@ -2109,7 +2340,7 @@ export class World {
 
   private strikePoint(u: Entity, target: Entity): { x: number; y: number } {
     const gap = Math.max(0.02, Math.min(u.range * 0.75, Math.max(0.02, u.range - 0.04)));
-    return this.contact(u.x, u.y, target, u.radius, gap);
+    return this.contact(u.x, u.y, target, this.stepRadius(u), gap);
   }
 
   private contact(fromX: number, fromY: number, target: Entity, selfR: number, gap: number): { x: number; y: number } {
@@ -2289,19 +2520,33 @@ export class World {
     }
   }
 
-  /** Under construction refunds part of the cost. A finished building refunds nothing. The Stake stays. */
+  /** Under construction refunds the whole cost. A finished Sinter building refunds nothing. */
   private demolish(id: number): void {
     const entity = this.index.get(id);
     if (!entity || entity.dead || entity.kind === 'stake' || !entity.structure || entity.team !== 'player') return;
-    const building = entity.constructLeft > 0;
-    const ratio = building ? this.data.sim.constructRefund : this.data.sim.finishedRefund;
-    this.sinter += entity.costS * ratio;
-    this.sedge += entity.costD * ratio;
-    this.naphtha += entity.costN * ratio;
+    const paid = this.refundOf(entity);
+    this.sinter += paid.s;
+    this.sedge += paid.d;
+    this.naphtha += paid.n;
     for (const item of entity.queue) this.sinter += item.cost;
     entity.queue = [];
     this.paintFoot(entity, false);
     this.kill(entity);
+  }
+
+  /** What Demolish pays back. A wall under construction pays the whole cost. */
+  private refundOf(entity: Entity): { s: number; d: number; n: number } {
+    if (entity.constructLeft > 0) {
+      const ratio = this.data.sim.constructRefund;
+      return { s: entity.costS * ratio, d: entity.costD * ratio, n: entity.costN * ratio };
+    }
+    const kind = entity.kind as string;
+    if (kind === 'wattle' || kind === 'gate' || kind === 'ashlar') {
+      const ratio = this.data.sim.terrainRefund;
+      return { s: entity.costS * ratio, d: entity.costD * ratio, n: 0 };
+    }
+    const ratio = this.data.sim.finishedRefund;
+    return { s: entity.costS * ratio, d: entity.costD * ratio, n: entity.costN * ratio };
   }
 
   private trainOn(host: Entity, unit: string): TrainDef | undefined {
@@ -2391,8 +2636,9 @@ export class World {
       entity.autoAcquire = true;
       entity.targeting = 'nearest';
       entity.windupMax = this.data.sim.structureWindup;
-      entity.backswingMax = 0;
+      entity.backswingMax = def.backswing ?? 0;
     }
+    this.pushUnitsOut(tileX, tileY, fw, fh);
     this.paintFoot(entity, true);
     this.entities.push(entity);
     this.index.set(entity.id, entity);
@@ -2691,10 +2937,12 @@ export class World {
     const flare = this.data.phase2.flare;
     if (!stake || this.flareCharges <= 0 || Math.hypot(x - stake.x, y - stake.y) > flare.range) {
       this.sound('ui.error', x, y);
+      if (stake && Math.hypot(x - stake.x, y - stake.y) > flare.range) this.say(this.data.strings.flareTooFar);
       return;
     }
     this.flareCharges--;
     this.flares.push({ x, y, radius: flare.radius, until: this.tickCount + this.secs(flare.durationSeconds) });
+    this.sound('struct.flare', x, y);
   }
 
   private callEarly(): void {
@@ -2777,6 +3025,7 @@ export class World {
     sconce.poolTicks = def.poolTicks ?? 0;
     sconce.poolSlow = def.poolSlow ?? 0;
     sconce.targeting = def.targeting ?? 'nearest';
+    sconce.backswingMax = def.backswing ?? 0;
     sconce.autoAcquire = true;
   }
 

@@ -41,7 +41,7 @@
     "mark": "C",
     "sprite": "carbine",
     "windup": 2,
-    "backswing": 2
+    "backswing": 3
   },
   "gaff": {
     "name": "Gaff",
@@ -67,7 +67,7 @@
     "braceArmor": 1,
     "braceSeconds": 1,
     "windup": 4,
-    "backswing": 4
+    "backswing": 6
   },
   "burr": {
     "name": "Burr",
@@ -120,7 +120,7 @@
     "threat": 4,
     "bonusStructure": 0.5,
     "windup": 5,
-    "backswing": 5
+    "backswing": 8
   },
   "scuteHardened": {
     "name": "Hardened Scute",
@@ -147,7 +147,7 @@
     "threat": 4,
     "bonusStructure": 0.5,
     "windup": 5,
-    "backswing": 5
+    "backswing": 8
   },
   "quill": {
     "name": "Quill",
@@ -176,5 +176,49 @@
     "prefersHigh": true,
     "windup": 6,
     "backswing": 6
+  },
+  "mortar": {
+    "name": "Mortar",
+    "hp": 60,
+    "armor": 0,
+    "armorType": "Light",
+    "damage": 20,
+    "cooldown": 67,
+    "range": 8,
+    "weapon": "shell",
+    "speed": 2.2,
+    "sight": 9,
+    "radius": 0.4,
+    "supply": 2,
+    "accelTicks": 2,
+    "decelTicks": 1,
+    "autoAcquire": true,
+    "attacks": true,
+    "mark": "M",
+    "sprite": "mortar",
+    "windup": 8,
+    "backswing": 12
+  },
+  "sighter": {
+    "name": "Sighter",
+    "hp": 40,
+    "armor": 0,
+    "armorType": "Light",
+    "damage": 4,
+    "cooldown": 22,
+    "range": 8,
+    "weapon": "hitscan",
+    "speed": 3.0,
+    "sight": 10,
+    "radius": 0.3,
+    "supply": 1,
+    "accelTicks": 2,
+    "decelTicks": 1,
+    "autoAcquire": true,
+    "attacks": true,
+    "mark": "Si",
+    "sprite": "sighter",
+    "windup": 4,
+    "backswing": 4
   }
 }
