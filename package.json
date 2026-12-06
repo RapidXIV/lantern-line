@@ -14,6 +14,8 @@
     "lint:keys": "tsx scripts/lint-keys.ts",
     "headless": "tsx scripts/headless.ts",
     "check": "node scripts/check.mjs",
+    "selfplay": "tsx scripts/selfplay.ts",
+    "selfplay:fast": "tsx scripts/selfplay.ts --fast",
     "publish-playtest": "npm run build && gh-pages -d dist"
   },
   "dependencies": {

@@ -16,7 +16,7 @@ export function settlePaths(world: World): void {
       job.gy,
       job.radius,
       { x: job.ex, y: job.ey },
-      job.enemy ? world.enemyCost : world.moveCost,
+      job.plug ? world.plugCost : job.enemy ? world.enemyCost : world.moveCost,
     );
     world.submitPath(job.id, path);
   }

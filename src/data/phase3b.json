@@ -1,0 +1,116 @@
+{
+  "victoryWave": 30,
+  "richYield": 7,
+  "normalYield": 5,
+  "noBuildTiles": 12,
+  "waveClearRewards": { "enabled": false },
+  "maxPulsesAfterW20": null,
+  "densityStepAfterW20": 0.05,
+  "etcher": { "enabledInWaves": false },
+  "trench": {
+    "shallow": { "costS": 80, "digSeconds": 10, "capacity": 12, "redigCostS": 60, "redigSeconds": 10, "spikeCostS": 40, "spikeSeconds": 6 },
+    "deep": { "costS": 200, "digSeconds": 24, "capacity": 30, "redigCostS": 150, "redigSeconds": 24, "spikeCostS": 100, "spikeSeconds": 12 },
+    "redigFraction": 0.75,
+    "enemyNearTiles": 10,
+    "spikeDamage": 8,
+    "spikeEveryTicks": 11,
+    "enemyCostEmpty": 8,
+    "enemyCostSpiked": 4,
+    "friendCost": 1,
+    "packedCost": 1,
+    "pitchMassPerSecond": 1,
+    "cauterMassPerSecond": 1.5,
+    "narrowGapTiles": 2,
+    "plugCost": 0.5
+  },
+  "ashlar": {
+    "costS": 10,
+    "costH": 15,
+    "timeSeconds": 18,
+    "hp": 700,
+    "armor": 3,
+    "refaceSeconds": 14,
+    "demolishHardpan": 0.5,
+    "repairFraction": 0.25,
+    "buttressHp": 1.3,
+    "acidFraction": 0.75,
+    "gateBand": "#08506A"
+  },
+  "camps": {
+    "r1": { "hp": 400, "armor": 1, "radius": 1, "rewardS": 100, "rewardN": 50, "pearlChance": 0.15, "regrowWaves": 6, "threat": 12, "guards": { "scute": 1, "quill": 2, "burr": 4 } },
+    "r2": { "hp": 900, "armor": 2, "radius": 1.5, "rewardS": 150, "pearlCommon": 1, "regrowWaves": 8, "threat": 32, "guards": { "scute": 4, "quill": 5, "burr": 4, "fray": 4 } },
+    "r3": { "hp": 2400, "armor": 5, "regenPerSecond": 20, "radius": 1.5, "pearlMother": 1, "pearlCommon": 2, "regrowWaves": 10, "threat": 90, "guards": { "scuteHardened": 5, "scute": 10, "quill": 11, "burr": 4, "fray": 8 } },
+    "alarmSeconds": 15,
+    "alarmAggro": 2,
+    "regrowThreat": 0.25,
+    "regrowThreatCap": 0.75,
+    "pauseTiles": 12
+  },
+  "pearls": {
+    "bankTiles": 0.75,
+    "clickRadius": 0.6,
+    "carrySlow": 0.7,
+    "returnSeconds": 90
+  },
+  "inflammation": {
+    "r1": 0,
+    "r2": 0.1,
+    "r2Waves": 2,
+    "r3": 0.2,
+    "r3Waves": 3,
+    "cap": 0.3
+  },
+  "research": {
+    "drills": [
+      { "costS": 100, "costN": 100, "seconds": 60 },
+      { "costS": 150, "costN": 150, "seconds": 75 },
+      { "costS": 200, "costN": 200, "seconds": 90 }
+    ],
+    "weaponBonus": { "carbine": 1, "hail": 1, "chain": 1, "sconce": 3, "gaff": 2, "mortar": 4, "lensCap": 4, "transitCap": 4, "pitchPool": 1, "cauterPool": 1 },
+    "armorBonus": 1,
+    "schemaSeconds": 30,
+    "motherSeconds": 45,
+    "confirmSeconds": 2,
+    "schemas": {
+      "hook": { "slot": 1, "key": "H", "pearls": 1, "mother": false },
+      "sabot": { "slot": 2, "key": "S", "pearls": 1, "mother": false },
+      "starshell": { "slot": 3, "key": "E", "pearls": 1, "mother": false },
+      "fieldkit": { "slot": 4, "key": "F", "pearls": 1, "mother": false },
+      "buttress": { "slot": 6, "key": "A", "pearls": 2, "mother": false },
+      "flareplus": { "slot": 7, "key": "L", "pearls": 1, "mother": false },
+      "withy": { "slot": 8, "key": "W", "pearls": 1, "mother": false },
+      "chain": { "slot": 10, "key": "C", "pearls": 1, "mother": true },
+      "transit": { "slot": 11, "key": "T", "pearls": 1, "mother": true },
+      "cauter": { "slot": 12, "key": "U", "pearls": 1, "mother": true }
+    }
+  },
+  "abilities": {
+    "hookRange": 5,
+    "hookCooldownSeconds": 15,
+    "starRadius": 6,
+    "starSeconds": 10,
+    "starCooldownSeconds": 30,
+    "repairRate": 1.5
+  },
+  "t2": {
+    "costS": 150,
+    "costN": { "chain": 100, "transit": 175, "cauter": 150 },
+    "pearls": 1,
+    "seconds": 30,
+    "chain": { "hp": 650, "damage": 8, "bonusLight": 6, "jumps": 3, "jumpTiles": 2, "jumpFalloff": 0.75, "range": 7 },
+    "transit": { "hp": 500, "dpsStart": 8, "dpsEnd": 55, "rampTicks": 90, "pierceTiles": 4, "pierceFraction": 0.5, "range": 7.5 },
+    "cauter": { "hp": 550, "damage": 10, "poolRadius": 1.75, "poolSeconds": 6, "poolDps": 10, "slow": 0.3, "naphtha": 1, "range": 7.5 }
+  },
+  "flareCharges": 2,
+  "mass": { "fray": 1.5, "burr": 3, "quill": 5, "etcher": 6, "scute": 12, "scuteHardened": 18, "plug": 25 },
+  "plug": {
+    "enabledInWaves": false,
+    "seekTiles": 15,
+    "fromWave": 5,
+    "massStep": 60,
+    "furtherMass": 90,
+    "cap": 3,
+    "replaceThreat": 3,
+    "trigger": { "enabled": false }
+  }
+}

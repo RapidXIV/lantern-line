@@ -276,7 +276,7 @@ describe('fray data', () => {
     const world = new World(data, quiet);
     expect(world.frayBounty()).toBe((data.units.burr.bounty ?? 0) / 2);
     const art = JSON.parse(readFileSync('public/art/manifest.json', 'utf8')) as { assets: { id: string }[] };
-    expect(art.assets.length).toBe(71);
+    expect(art.assets.length).toBe(82);
     expect(art.assets.some((asset) => asset.id === 'bug_fray')).toBe(true);
     const audio = JSON.parse(readFileSync('public/audio/manifest.json', 'utf8')) as { files: { event_id: string }[] };
     for (const id of ['env.derrick.pump', 'weapon.mortar.fire', 'unit.sighter.lamp', 'ui.wave.boss', 'ui.error']) {

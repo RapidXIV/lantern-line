@@ -4,6 +4,8 @@
  */
 
 export const CODE_ESCAPE = 'Escape';
+export const CODE_ENTER = 'Enter';
+export const CODE_NUMPAD_ENTER = 'NumpadEnter';
 
 export interface NormalizedKey {
   /** Physical key, from the browser event. */

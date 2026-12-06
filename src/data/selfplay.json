@@ -1,0 +1,108 @@
+{
+  "invariants": {
+    "stuckOrderSeconds": 6,
+    "maxWatchdogFires": 0,
+    "seamCapPerMinute": 165,
+    "seamBand": 0.05
+  },
+  "seamIncome": {
+    "source": "measured saturation after warmup",
+    "perMinute": [60, 125, 165, 165]
+  },
+  "expect": {
+    "waves": {
+      "source": "D90 + Balance §9e",
+      "10": { "bodies": 216, "hp": 10112 },
+      "15": { "bodies": 436, "hp": 18304 },
+      "20": { "bodies": 756, "hp": 41676 }
+    },
+    "waveStartSeconds": {
+      "source": "surviving strong bots on the 3A map",
+      "10": 1014,
+      "15": 1638,
+      "20": 2400,
+      "band": 0.08
+    },
+    "w10Kit": {
+      "source": "Balance §9e 16/16; D90",
+      "hold": 0.9,
+      "clearMin": 35,
+      "clearMax": 70,
+      "fastHold": 0.75
+    },
+    "w10Small": {
+      "source": "Balance §9e 0/16; D90",
+      "hold": 0.1,
+      "fastHold": 0.25
+    },
+    "idle": { "source": "sanity", "loseByWave": 10 },
+    "kitA": { "source": "Balance §9e W19 11/12, W20 0/12 (quarter-scale model)", "soft": true, "breakMin": 19, "breakMax": 21, "rate": 0.75 },
+    "noMortar": { "source": "Balance §9e", "soft": true, "reachWave": 25, "rate": 0.5 }
+  },
+  "defenseSlots": {
+    "3a": [[24, 42], [24, 46], [28, 42], [28, 46], [32, 42], [32, 46], [36, 42], [36, 46]],
+    "A": [[80, 62], [96, 72], [64, 72], [96, 86], [64, 86], [80, 98]]
+  },
+  "bots": {
+    "kitA": { "hail": 6, "lens": 5, "pitch": 3, "base": 4, "carbine": 38, "gaff": 12 },
+    "kit2000": { "hail": 2, "lens": 0, "pitch": 0, "base": 2, "carbine": 20, "gaff": 8 }
+  },
+  "runner": {
+    "workers": 31,
+    "fullSeeds": 20,
+    "shortSeeds": 10,
+    "minuteBudget": 60,
+    "actSeconds": 1,
+    "simCapSeconds": 5400,
+    "placeRingMax": 18,
+    "seamScanTiles": 16,
+    "matrix": ["kitA", "kit2000", "noMortar", "greedyEco", "tech", "idle"],
+    "shortBots": ["noMortar", "greedyEco", "tech"],
+    "maxWave": { "kitA": 20, "kit2000": 20, "greedyEco": 20, "idle": 20, "noMortar": 30, "tech": 30 },
+    "policy": {
+      "kitA": { "freeze": true },
+      "kit2000": { "defenceCapS": 2000 },
+      "noMortar": { "reinvest": 0.4, "mortars": false, "carbine": 38, "gaff": 12, "mortar": 0, "sconces": 8, "hail": 0, "lens": 0, "pitch": 0, "base": 8 },
+      "greedyEco": { "reinvest": 0.15, "cairns": true, "carbine": 12, "gaff": 0, "mortar": 0, "sconces": 0, "hail": 0, "lens": 0, "pitch": 0, "base": 0 },
+      "tech": { "reinvest": 0.4, "mortars": true, "camps": true, "carbine": 24, "gaff": 12, "mortar": 4, "sconces": 8, "hail": 8, "lens": 0, "pitch": 0, "base": 0 },
+      "idle": {}
+    },
+    "buildSpots": {
+      "3a": {
+        "yard": [70, 70],
+        "range": [74, 70],
+        "ledger": [78, 70],
+        "pit": [82, 70],
+        "derrick": [60, 42]
+      }
+    },
+    "sconceSpots": {
+      "3a": [
+        [24, 42], [24, 46], [24, 50], [28, 42], [28, 46], [28, 50],
+        [32, 42], [32, 46], [32, 50], [32, 54], [36, 42], [36, 46],
+        [36, 50], [36, 54], [28, 56], [32, 58], [36, 58], [24, 58], [28, 60]
+      ]
+    },
+    "w10": {
+      "sinter": 20000,
+      "naphtha": 5000,
+      "capSeconds": 90,
+      "yard": [70, 70],
+      "range": [74, 70],
+      "derrick": [60, 42],
+      "ledger": [78, 70],
+      "pit": [82, 70],
+      "fallback": [40, 58],
+      "carbineOrigin": [34, 44],
+      "carbineStep": [0.8, 0.8],
+      "carbineCols": 7,
+      "gaffOrigin": [22, 42],
+      "gaffStep": 0.9,
+      "spots": [
+        [24, 42], [24, 46], [24, 50], [28, 42], [28, 46], [28, 50],
+        [32, 42], [32, 46], [32, 50], [32, 54], [36, 42], [36, 46],
+        [36, 50], [36, 54], [28, 56], [32, 58], [36, 58], [24, 58], [28, 60]
+      ]
+    }
+  }
+}

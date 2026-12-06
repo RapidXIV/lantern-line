@@ -84,7 +84,7 @@ This checks the keyboard table. Passing prints `Key bindings OK (81 commands).`
 npm run lint:keys
 ```
 
-This runs the code check, the keyboard check, and the tests together. Passing ends on the same 35 passed tests, with no errors above that.
+This runs the code check, the keyboard check, and the tests. Passing ends with the tests green.
 
 ```
 npm run check
@@ -263,6 +263,7 @@ Useful query flags:
 - `?seed=7` — world seed (default 1).
 - `?dummies=200` — extra wandering Carbines, for the frame-rate check.
 - `?match1080=1` — letterboxed 1920×1080 world pane, for the pixel-scale check.
+- `?map=3a` — the older proving-ground map. Leave it off to play Six Spokes.
 
 ## Scripts
 
@@ -277,6 +278,8 @@ Useful query flags:
 | `npm run lint:keys` | Command-table checks (duplicates, grid slots, reserved chords) |
 | `npm run headless` | Run the sim in Node and print a state hash. Args: `seed` `ticks` |
 | `npm run check` | typecheck + lint + key lint + tests |
+| `npm run selfplay` | Optional. Headless matches for every bot. Writes a summary under `selfplay-results/` |
+| `npm run selfplay:fast` | Optional. The short self-play: a few seeds, seam income, and the wave books |
 | `npm run publish-playtest` | Build, then publish `dist/` to the playtest link |
 
 `npm run headless -- 1 300` runs seed 1 for 300 ticks.

@@ -2,9 +2,10 @@
 import { Application, Container, Graphics, Sprite, Text, Texture } from 'pixi.js';
 import { AudioBus } from '../audio/audio';
 import { cardCommandIds, formatChord, hotkeyLabel, isReserved, loadSession, matchCommands, readScheme } from '../input/bindings';
-import { CODE_ESCAPE, normalizeKey, wheelDelta, type NormalizedKey } from '../input/normalize';
+import { CODE_ENTER, CODE_ESCAPE, CODE_NUMPAD_ENTER, normalizeKey, wheelDelta, type NormalizedKey } from '../input/normalize';
 import { attackClickAction, rightClickAction } from '../input/orders';
 import { clearedIfEmpty } from '../input/selection';
+import mapAText from '../data/maps/map_A_v2.txt?raw';
 import { loadGameData, type GameData } from '../sim/data';
 import { type Chord } from '../sim/keylint';
 import { findPath } from '../sim/pathfind';
@@ -48,6 +49,9 @@ interface Boot {
   naphtha: number | null;
   calm: number;
   test: boolean;
+  map: '3a' | 'A';
+  etcher: boolean;
+  plug: boolean;
 }
 
 interface Burst {
@@ -98,6 +102,10 @@ class Game {
   private wattleNote: Text | null = null;
   /** The Rigger build list is open. Escape closes it and does not clear the selection. */
   private buildMenu = false;
+  private lineBuild = 'wattle';
+  private nest = '';
+  private schemaArm: { id: string; until: number } | null = null;
+  private victorySealed = false;
   private uiScale = readUiScale();
   private pressedCommand = '';
   private tip: { text: string; color: number }[] = [];
@@ -296,7 +304,7 @@ class Game {
     const jobs = this.world.takePathRequests();
     if (this.world.gridVersion !== this.gridVersion) {
       this.gridVersion = this.world.gridVersion;
-      this.worker?.postMessage({ type: 'grid', w: this.world.width, h: this.world.height, cells: this.world.grid.slice(), costs: this.world.moveCost.slice(), enemyCosts: this.world.enemyCost.slice() });
+      this.worker?.postMessage({ type: 'grid', w: this.world.width, h: this.world.height, cells: this.world.grid.slice(), costs: this.world.moveCost.slice(), enemyCosts: this.world.enemyCost.slice(), plugCosts: this.world.plugCost.slice() });
     }
     if (jobs.length === 0) return;
     if (this.worker && this.useWorker) this.worker.postMessage({ type: 'find', jobs });
@@ -800,10 +808,13 @@ class Game {
     }
     if (this.targeting !== 'flare') return;
     const world = this.camera.screenToWorld(this.pointer.x, this.pointer.y);
-    const onMap = world.x >= 0 && world.y >= 0 && world.x < this.world.width && world.y < this.world.height;
+    const tx = Math.floor(world.x);
+    const ty = Math.floor(world.y);
+    const onMap = tx >= 0 && ty >= 0 && tx < this.world.width && ty < this.world.height;
+    const voidTile = onMap && this.world.voidTiles[ty * this.world.width + tx] === 1;
     const shown = worldToIso(world.x, world.y);
     const ring = ellipseRadii(this.data.phase2.flare.radius);
-    g.ellipse(shown.x, shown.y, ring.a, ring.b).stroke({ width: 2, color: onMap ? 0xe7c36a : 0xe03c38, alpha: 0.95 });
+    g.ellipse(shown.x, shown.y, ring.a, ring.b).stroke({ width: 2, color: onMap && !voidTile ? 0xe7c36a : 0xe03c38, alpha: 0.95 });
   }
 
   /** Muzzle, tracer, hook, and boom. Extra effects drop when the cap is full. */
@@ -821,7 +832,10 @@ class Game {
       const to = worldToIso(burst.tx, burst.ty);
       const gold = hexColor(this.data.view.combat.lampGold);
       const amber = hexColor(this.data.view.combat.splash);
-      if (burst.id === 'mortar') {
+      if (burst.id === 'rigger-scratch') {
+        g.moveTo(to.x - 4, to.y - 2).lineTo(to.x + 3, to.y + 2).stroke({ width: 1, color: 0xffa850 });
+        g.moveTo(to.x - 2, to.y + 3).lineTo(to.x + 4, to.y - 1).stroke({ width: 1, color: 0xffa850 });
+      } else if (burst.id === 'mortar') {
         const t = Math.min(1, age / 0.35);
         const arc = Math.sin(t * Math.PI) * -18;
         g.circle(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t + arc, 3).fill({ color: amber });
@@ -971,6 +985,7 @@ class Game {
     this.drawTip(cssW, cssH);
     if (this.menu) this.drawMenu(cssW, cssH);
     if (this.cheat) this.drawCheat(cssW, cssH);
+    if (this.world.victory && !this.world.stakeLost) this.drawVictory(cssW, cssH);
     if (this.world.stakeLost) this.drawDefeat(cssW, cssH, now);
     if (this.debug) this.drawDebug(now);
     this.updateCursor();
@@ -1002,7 +1017,9 @@ class Game {
     const welts = this.world.announcedWelts
       .map((welt) => (welt.x < 16 ? 'W' : welt.x > this.world.width - 16 ? 'E' : welt.y < 16 ? 'N' : 'S'))
       .join(' ');
-    const center = `${formatClock(secs)}  ${this.data.strings.wave} ${info.wave}  ${this.data.strings.threat} ${info.threat}  ${formatClock(info.seconds)}${flag}${welts ? `  ${welts}` : ''}`;
+    const calm = `Next wave in ${Math.max(0, Math.ceil(info.seconds))} s`;
+    const fight = `Wave ${info.wave} · ${info.left} left  ${formatClock(info.up)}`;
+    const center = info.fighting ? `${fight}${flag}` : `${formatClock(secs)}  ${this.data.strings.wave} ${info.wave}  ${calm}${flag}${welts ? `  ${welts}` : ''}`;
     const sinterColor = now < this.shortageUntil ? 0xe03c38 : now < this.incomeUntil ? 0xfff4c8 : 0xf4efe4;
     const resourceLeft = this.drawResources(cssW, barH, font, sinterColor);
     if (this.boot.test) this.hud.addChild(text('TEST', resourceLeft - Math.round(36 * scale), barH / 2, font, 0xe8b030, 1, 0.5));
@@ -1026,6 +1043,7 @@ class Game {
       { id: 'naphtha', label: this.data.strings.naphtha, value: naphtha, line2: naphthaRate, color: 0xe7c36a },
       { id: 'sedge', label: this.data.strings.sedge, value: `${Math.floor(this.world.sedge)}`, line2: '', color: 0xf4efe4 },
       { id: 'hardpan', label: this.data.strings.hardpan, value: hardpan, line2: hardpanRate, color: 0xd8d0c4 },
+      { id: 'pearls', label: 'Pearls', value: `${this.world.pearls} · ${this.world.mothers}`, line2: this.world.pearlCarried > 0 ? '1 carried' : '', color: this.world.pearls + this.world.mothers === 0 ? 0x8a8494 : 0xf4d8ff },
       { id: 'supply', label: this.data.strings.supply, value: `${this.world.supplyUsed()}/${this.world.supplyCap()}`, line2: '', color: 0xf4efe4 },
     ];
     let x = cssW - this.layout.edge;
@@ -1432,6 +1450,34 @@ class Game {
     this.hud.addChild(text(this.data.strings.restart, cssW / 2, cssH / 2 + 66, 16, 0x0b0d12, 0.5, 0.5));
   }
 
+  /** Wave 30. Continue keeps the calm that already started. Esc does not clear the selection. */
+  private drawVictory(cssW: number, cssH: number): void {
+    if (!this.victorySealed) {
+      this.victorySealed = true;
+      this.menu = false;
+      this.cheat = false;
+      this.buildMenu = false;
+      this.economy = false;
+      this.targeting = null;
+      this.wattleFrom = null;
+    }
+    const g = new Graphics();
+    g.rect(0, 0, cssW, cssH).fill({ color: 0x0b0d12, alpha: 0.78 });
+    this.hud.addChild(g);
+    const secs = this.world.tickCount / this.world.data.sim.tickHz;
+    this.hud.addChild(text('The line held', cssW / 2, cssH / 2 - 56, 32, 0xe7c36a, 0.5, 0.5));
+    this.hud.addChild(text(`Wave ${this.world.wavesCleared} cleared`, cssW / 2, cssH / 2 - 16, 16, 0xf4efe4, 0.5, 0.5));
+    this.hud.addChild(text(`${formatClock(secs)}   Kills ${this.world.enemiesKilled}   Sunk ${this.world.sunk}`, cssW / 2, cssH / 2 + 12, 16, 0xf4efe4, 0.5, 0.5));
+    this.ui.push({ x: cssW / 2 - 150, y: cssH / 2 + 48, w: 140, h: 36, id: 'continue' });
+    this.ui.push({ x: cssW / 2 + 10, y: cssH / 2 + 48, w: 140, h: 36, id: 'restart' });
+    const box = new Graphics();
+    box.roundRect(cssW / 2 - 150, cssH / 2 + 48, 140, 36, 3).fill({ color: 0x157a80 });
+    box.roundRect(cssW / 2 + 10, cssH / 2 + 48, 140, 36, 3).fill({ color: 0x2a3038 });
+    this.hud.addChild(box);
+    this.hud.addChild(text('Continue', cssW / 2 - 80, cssH / 2 + 66, 16, 0x0b0d12, 0.5, 0.5));
+    this.hud.addChild(text(this.data.strings.restart, cssW / 2 + 80, cssH / 2 + 66, 16, 0xf4efe4, 0.5, 0.5));
+  }
+
   private drawDebug(now: number): void {
     const lines = [
       `fps ${this.fps.toFixed(0)}`,
@@ -1451,6 +1497,15 @@ class Game {
     if (this.buildMenu && this.activeKind === 'rigger') return 'build';
     const kind = this.activeKind;
     if (!kind) return null;
+    if (kind === 'ledger' && this.nest === 'drills') return 'ledger-drills';
+    if (kind === 'ledger' && this.nest === 'schemas') return 'ledger-schemas';
+    if (kind === 'sconce') {
+      const body = this.world.byId(this.selected[0] ?? 0);
+      if (body?.pathName === 'hail') return 'sconce-hail';
+      if (body?.pathName === 'lens') return 'sconce-lens';
+      if (body?.pathName === 'pitch') return 'sconce-pitch';
+    }
+    if (kind === 'trench') return 'trench';
     return this.data.keys.cards[kind] ? kind : null;
   }
 
@@ -1486,6 +1541,11 @@ class Game {
     if (key.repeat) return;
     if (down && this.world.stakeLost) {
       if (key.code === CODE_ESCAPE) this.restart();
+      return;
+    }
+    if (down && this.world.victory && key.code === CODE_ESCAPE) return;
+    if (down && this.schemaArm && (key.code === CODE_ENTER || key.code === CODE_NUMPAD_ENTER)) {
+      this.armSchema(this.schemaArm.id);
       return;
     }
     this.shift = key.shift;
@@ -1580,7 +1640,14 @@ class Game {
     else if (id === 'stop') this.orderUnits({ type: 'stop', x: 0, y: 0, targetId: 0, seamId: 0 });
     else if (id === 'hold') this.orderUnits({ type: 'hold', x: 0, y: 0, targetId: 0, seamId: 0 });
     else if (id === 'return') this.orderUnits({ type: 'return', x: this.world.stake?.x ?? 0, y: this.world.stake?.y ?? 0, targetId: 0, seamId: 0 });
-    else if (id === 'cancel') this.cancelSelection();
+    else if (id === 'cancel') {
+      if (this.nest) {
+        this.nest = '';
+        this.schemaArm = null;
+        return;
+      }
+      this.cancelSelection();
+    }
     else if (id === 'demolish') this.armDemolish();
     else if (id === 'train-rigger') this.train('rigger');
     else if (id === 'train-carbine') this.train('carbine');
@@ -1601,10 +1668,24 @@ class Game {
     else if (id === 'build-cairn') this.armBuild('cairn');
     else if (id === 'build-ledger') this.armBuild('ledger');
     else if (id === 'build-pit') this.armBuild('pit');
-    else if (id === 'build-wattle') {
+    else if (id === 'build-wattle' || id === 'build-trench' || id === 'build-trench-deep') {
+      this.lineBuild = id === 'build-trench' ? 'trench' : id === 'build-trench-deep' ? 'trench-deep' : 'wattle';
       this.wattleFrom = null;
       this.targeting = 'wattle';
     }
+    else if (id === 'build-ashlar') this.armBuild('ashlar');
+    else if (id === 'open-drills') this.nest = 'drills';
+    else if (id === 'open-schemas') this.nest = 'schemas';
+    else if (id === 'drill-next') this.world.issueResearch(`drill-${this.world.drillLevel + 1}`);
+    else if (id.startsWith('learn-')) this.armSchema(id.slice(6));
+    else if (id === 'redig') this.selected.forEach((trenchId) => this.world.redigTrench(trenchId));
+    else if (id === 'spike') this.selected.forEach((trenchId) => this.world.spikeTrench(trenchId));
+    else if (id === 'drop-pearl') this.selected.forEach((unitId) => this.world.dropCarried(unitId));
+    else if (id === 'hook') this.selected.forEach((unitId) => this.world.hookEnemy(unitId));
+    else if (id === 'star-shell') this.selected.forEach((unitId) => this.world.starShell(unitId));
+    else if (id === 'upgrade-chain') this.upgradeSelected('chain');
+    else if (id === 'upgrade-transit') this.upgradeSelected('transit');
+    else if (id === 'upgrade-cauter') this.upgradeSelected('cauter');
     else if (id === 'repair') this.targeting = 'repair';
     else if (id === 'build-gate') this.gateSelected();
     else if (id === 'lock-gate') this.selected.forEach((gateId) => this.world.issueLock(gateId));
@@ -1767,6 +1848,9 @@ class Game {
       const current = localStorage.getItem('lantern-line-keys');
       const parsed = current ? (JSON.parse(current) as { overrides?: object }) : {};
       localStorage.setItem('lantern-line-keys', JSON.stringify({ ...parsed, scheme: this.scheme }));
+    } else if (rect.id === 'continue') {
+      this.world.issueContinue();
+      this.victorySealed = false;
     } else if (rect.id === 'restart') this.restart();
     else if (rect.id.startsWith('vol-')) {
       const channel = rect.id.slice(4);
@@ -1833,7 +1917,7 @@ class Game {
     if (!this.wattleFrom) return;
     const world = this.camera.screenToWorld(this.pointer.x, this.pointer.y);
     const end = snapEnd(this.wattleFrom, { x: Math.floor(world.x), y: Math.floor(world.y) });
-    this.world.issueBuild('wattle', lineTiles(this.wattleFrom.x + 0.5, this.wattleFrom.y + 0.5, end.x + 0.5, end.y + 0.5));
+    this.world.issueBuild(this.lineBuild, lineTiles(this.wattleFrom.x + 0.5, this.wattleFrom.y + 0.5, end.x + 0.5, end.y + 0.5));
     this.wattleFrom = null;
     this.targeting = null;
     this.audio.play('ui.order_tick');
@@ -2157,6 +2241,20 @@ class Game {
     for (const id of this.selected) this.world.issueGate(id);
   }
 
+  /** First press arms the Schema. The second press, or Enter, pays for it. */
+  private armSchema(id: string): void {
+    const now = performance.now();
+    if (this.schemaArm && this.schemaArm.id === id && now < this.schemaArm.until) {
+      this.world.issueResearch(id);
+      this.schemaArm = null;
+      return;
+    }
+    this.schemaArm = { id, until: now + this.data.phase3b.research.confirmSeconds * 1000 };
+    const schema = this.data.phase3b.research.schemas[id as keyof typeof this.data.phase3b.research.schemas];
+    const pearls = schema?.pearls ?? 1;
+    this.banner = { text: `Learn ${id} for ${pearls} Pearl? Press again or Enter. Esc cancels`, until: this.schemaArm.until };
+  }
+
   private upgradeSelected(path: string): void {
     const reason = this.buttonReason(`upgrade-${path}`);
     if (reason) {
@@ -2378,7 +2476,7 @@ class Game {
       return;
     }
     this.demolishArm = { id: building.id, until: now + this.data.sim.demolishConfirmSeconds * 1000 };
-    if (building.kind === 'cairn') this.banner = { text: this.data.strings.demolishCairn, until: now + 2200 };
+    this.banner = { text: 'Press X again to demolish. Buildings refund nothing; barriers return half.', until: now + 2200 };
   }
 
   private idleRiggers(): Entity[] {
@@ -2712,7 +2810,9 @@ function readBoot(params: URLSearchParams, match1080: boolean): Boot {
   const calm = Number(params.get('calm') ?? 1) || 1;
   const bank = bankText === '' ? null : Number(bankText);
   const naphtha = naphthaText === '' ? null : Number(naphthaText);
-  const test = wave > 0 || bank !== null || naphtha !== null || params.has('calm');
+  const etcher = params.get('etcher') === '1';
+  const plug = params.get('plug') === '1';
+  const test = wave > 0 || bank !== null || naphtha !== null || params.has('calm') || etcher || plug;
   return {
     seed: Number(params.get('seed') ?? 1) || 1,
     dummies: Math.max(0, Number(params.get('dummies') ?? 0) || 0),
@@ -2723,6 +2823,9 @@ function readBoot(params: URLSearchParams, match1080: boolean): Boot {
     naphtha: naphtha !== null && Number.isFinite(naphtha) ? naphtha : null,
     calm,
     test,
+    map: params.get('map') === '3a' ? '3a' : 'A',
+    etcher,
+    plug,
   };
 }
 
@@ -2736,11 +2839,16 @@ function worldOptions(boot: Boot): ConstructorParameters<typeof World>[1] {
     startSinter: boot.bank ?? undefined,
     startNaphtha: boot.naphtha ?? undefined,
     calmScale: boot.calm,
+    map: boot.map,
+    mapText: boot.map === 'A' ? mapAText : undefined,
+    etcher: boot.etcher,
+    plug: boot.plug,
   };
 }
 
 /** Lower ranks stay when the effect cap is full. A rigger swing is the flash only. */
 function shotRank(id: string): number {
+  if (id === 'rigger-scratch') return 0;
   if (id === 'rigger') return -1;
   if (id === 'carbine' || id === 'sighter' || id === 'sconce') return 1;
   if (id === 'mortar' || id === 'splash') return 2;

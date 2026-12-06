@@ -5,6 +5,7 @@ import commandsJson from '../data/commands.json';
 import mapJson from '../data/map.json';
 import phase2Json from '../data/phase2.json';
 import phase3Json from '../data/phase3a.json';
+import phase3bJson from '../data/phase3b.json';
 import resourcesJson from '../data/resources.json';
 import simJson from '../data/sim.json';
 import soundsJson from '../data/sounds.json';
@@ -98,6 +99,7 @@ export interface StructureDef {
   footprint: [number, number];
   supplyProvided: number;
   requires: string;
+  costH?: number;
   sprite: string;
   mark: string;
   blocks: boolean;
@@ -143,6 +145,7 @@ export interface GameData {
   resources: typeof resourcesJson;
   phase2: typeof phase2Json;
   phase3: typeof phase3Json;
+  phase3b: typeof phase3bJson;
   units: Record<string, UnitDef>;
   stake: StakeDef;
   structures: Record<string, StructureDef>;
@@ -231,6 +234,7 @@ export function loadGameData(): GameData {
     structures: buildingsJson.structures as unknown as Record<string, StructureDef>,
     phase2: phase2Json,
     phase3: phase3Json,
+    phase3b: phase3bJson,
     spawner: {
       firstDelayTicks: Math.round(spawnerJson.firstDelaySeconds * hz),
       intervalTicks: Math.round(spawnerJson.intervalSeconds * hz),

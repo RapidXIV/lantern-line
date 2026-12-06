@@ -16,11 +16,11 @@
     "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10"
   ],
   "cards": {
-    "rigger": ["move", "stop", "hold", "attack", "gather", "return", "build", "repair"],
-    "build": ["build-billet", "build-derrick", "build-cairn", "build-ledger", "build-yard", "build-range", "build-pit", "build-sconce", "build-wattle", "back"],
-    "carbine": ["move", "stop", "hold", "attack", "patrol"],
-    "gaff": ["move", "stop", "hold", "attack", "patrol", "brace"],
-    "mortar": ["move", "stop", "hold", "attack", "patrol", "deploy"],
+    "rigger": ["move", "stop", "hold", "attack", "gather", "return", "build", "repair", "drop-pearl"],
+    "build": ["build-billet", "build-derrick", "build-cairn", "build-ledger", "build-yard", "build-range", "build-pit", "build-sconce", "build-wattle", "build-ashlar", "build-trench", "build-trench-deep", "back"],
+    "carbine": ["move", "stop", "hold", "attack", "patrol", "drop-pearl"],
+    "gaff": ["move", "stop", "hold", "attack", "patrol", "brace", "hook", "drop-pearl"],
+    "mortar": ["move", "stop", "hold", "attack", "patrol", "deploy", "star-shell"],
     "sighter": ["move", "stop", "hold", "attack", "patrol", "lamp"],
     "stake": ["train-rigger", "flare", "rally", "cancel"],
     "yard": ["train-gaff", "rally", "demolish", "cancel"],
@@ -28,8 +28,14 @@
     "pit": ["train-mortar", "rally", "demolish", "cancel"],
     "derrick": ["demolish", "cancel"],
     "cairn": ["demolish", "cancel"],
-    "ledger": ["demolish", "cancel"],
+    "ledger": ["open-drills", "open-schemas", "demolish", "cancel"],
+    "ledger-drills": ["drill-next", "cancel"],
+    "ledger-schemas": ["learn-hook", "learn-sabot", "learn-starshell", "learn-fieldkit", "learn-buttress", "learn-flareplus", "learn-withy", "learn-chain", "learn-transit", "learn-cauter", "cancel"],
     "sconce": ["upgrade-hail", "upgrade-lens", "upgrade-pitch", "demolish", "cancel"],
+    "sconce-hail": ["upgrade-chain", "demolish", "cancel"],
+    "sconce-lens": ["upgrade-transit", "demolish", "cancel"],
+    "sconce-pitch": ["upgrade-cauter", "demolish", "cancel"],
+    "trench": ["redig", "spike", "demolish", "cancel"],
     "wattle": ["build-gate", "demolish", "cancel"],
     "gate": ["lock-gate", "demolish", "cancel"],
     "billet": ["demolish", "cancel"]
@@ -694,6 +700,198 @@
         "mnemonic": [{ "match": "char", "key": "l" }],
         "grid": [{ "match": "code", "key": "KeyA" }]
       }
+    },
+    {
+      "id": "build-ashlar",
+      "label": "Ashlar",
+      "description": "A stone wall. Needs a Yard and Hardpan.",
+      "slot": 12,
+      "defaults": {
+        "mnemonic": [{ "match": "char", "key": "a" }],
+        "grid": [{ "match": "code", "key": "KeyX" }]
+      }
+    },
+    {
+      "id": "build-trench",
+      "label": "Trench",
+      "description": "Dig a shallow trench. Press, drag, and release.",
+      "slot": 13,
+      "defaults": {
+        "mnemonic": [{ "match": "char", "key": "t" }],
+        "grid": [{ "match": "code", "key": "KeyC" }]
+      }
+    },
+    {
+      "id": "build-trench-deep",
+      "label": "Deep Trench",
+      "description": "Dig a deep trench. Press, drag, and release.",
+      "slot": 14,
+      "defaults": {
+        "mnemonic": [{ "match": "char", "key": "e" }],
+        "grid": [{ "match": "code", "key": "KeyV" }]
+      }
+    },
+    {
+      "id": "redig",
+      "label": "Re-dig",
+      "description": "Re-dig a Packed trench.",
+      "slot": 8,
+      "defaults": {
+        "mnemonic": [{ "match": "char", "key": "d" }],
+        "grid": [{ "match": "code", "key": "KeyD" }]
+      }
+    },
+    {
+      "id": "spike",
+      "label": "Spike",
+      "description": "Spike an empty trench.",
+      "slot": 9,
+      "defaults": {
+        "mnemonic": [{ "match": "char", "key": "i" }],
+        "grid": [{ "match": "code", "key": "KeyF" }]
+      }
+    },
+    {
+      "id": "open-drills",
+      "label": "Drills",
+      "description": "Open weapon drills.",
+      "slot": 1,
+      "defaults": {
+        "mnemonic": [{ "match": "char", "key": "d" }],
+        "grid": [{ "match": "code", "key": "KeyQ" }]
+      }
+    },
+    {
+      "id": "open-schemas",
+      "label": "Schemas",
+      "description": "Open Schemas.",
+      "slot": 2,
+      "defaults": {
+        "mnemonic": [{ "match": "char", "key": "s" }],
+        "grid": [{ "match": "code", "key": "KeyW" }]
+      }
+    },
+    {
+      "id": "drill-next",
+      "label": "Next drill",
+      "description": "Buy the next drill level.",
+      "slot": 1,
+      "defaults": {
+        "mnemonic": [{ "match": "char", "key": "d" }],
+        "grid": [{ "match": "code", "key": "KeyQ" }]
+      }
+    },
+    {
+      "id": "learn-hook",
+      "label": "Hook",
+      "description": "Learn Hook.",
+      "slot": 1,
+      "defaults": { "mnemonic": [{ "match": "char", "key": "h" }], "grid": [{ "match": "code", "key": "KeyQ" }] }
+    },
+    {
+      "id": "learn-sabot",
+      "label": "Sabot",
+      "description": "Learn Sabot.",
+      "slot": 2,
+      "defaults": { "mnemonic": [{ "match": "char", "key": "s" }], "grid": [{ "match": "code", "key": "KeyW" }] }
+    },
+    {
+      "id": "learn-starshell",
+      "label": "Star Shell",
+      "description": "Learn Star Shell.",
+      "slot": 3,
+      "defaults": { "mnemonic": [{ "match": "char", "key": "e" }], "grid": [{ "match": "code", "key": "KeyE" }] }
+    },
+    {
+      "id": "learn-fieldkit",
+      "label": "Field Kit",
+      "description": "Learn Field Kit.",
+      "slot": 4,
+      "defaults": { "mnemonic": [{ "match": "char", "key": "f" }], "grid": [{ "match": "code", "key": "KeyR" }] }
+    },
+    {
+      "id": "learn-buttress",
+      "label": "Ashlar Buttress",
+      "description": "Learn Ashlar Buttress.",
+      "slot": 6,
+      "defaults": { "mnemonic": [{ "match": "char", "key": "a" }], "grid": [{ "match": "code", "key": "KeyA" }] }
+    },
+    {
+      "id": "learn-flareplus",
+      "label": "Flare+",
+      "description": "Learn Flare+.",
+      "slot": 7,
+      "defaults": { "mnemonic": [{ "match": "char", "key": "l" }], "grid": [{ "match": "code", "key": "KeyS" }] }
+    },
+    {
+      "id": "learn-withy",
+      "label": "Withy Bind",
+      "description": "Learn Withy Bind.",
+      "slot": 8,
+      "defaults": { "mnemonic": [{ "match": "char", "key": "w" }], "grid": [{ "match": "code", "key": "KeyD" }] }
+    },
+    {
+      "id": "learn-chain",
+      "label": "Chain",
+      "description": "Learn Chain.",
+      "slot": 10,
+      "defaults": { "mnemonic": [{ "match": "char", "key": "c" }], "grid": [{ "match": "code", "key": "KeyG" }] }
+    },
+    {
+      "id": "learn-transit",
+      "label": "Transit",
+      "description": "Learn Transit.",
+      "slot": 11,
+      "defaults": { "mnemonic": [{ "match": "char", "key": "t" }], "grid": [{ "match": "code", "key": "KeyZ" }] }
+    },
+    {
+      "id": "learn-cauter",
+      "label": "Cauter",
+      "description": "Learn Cauter.",
+      "slot": 12,
+      "defaults": { "mnemonic": [{ "match": "char", "key": "u" }], "grid": [{ "match": "code", "key": "KeyX" }] }
+    },
+    {
+      "id": "upgrade-chain",
+      "label": "Chain",
+      "description": "Upgrade this Hail Sconce so shot jumps to a second body.",
+      "slot": 1,
+      "defaults": { "mnemonic": [{ "match": "char", "key": "c" }], "grid": [{ "match": "code", "key": "KeyQ" }] }
+    },
+    {
+      "id": "upgrade-transit",
+      "label": "Transit",
+      "description": "Upgrade this Lens Sconce to a pierce line through the sight.",
+      "slot": 1,
+      "defaults": { "mnemonic": [{ "match": "char", "key": "t" }], "grid": [{ "match": "code", "key": "KeyQ" }] }
+    },
+    {
+      "id": "upgrade-cauter",
+      "label": "Cauter",
+      "description": "Upgrade this Pitch Sconce to wider burns that block regeneration.",
+      "slot": 1,
+      "defaults": { "mnemonic": [{ "match": "char", "key": "u" }], "grid": [{ "match": "code", "key": "KeyQ" }] }
+    },
+    {
+      "id": "drop-pearl",
+      "label": "Drop",
+      "description": "Drop the mother-pearl.",
+      "slot": 10,
+      "defaults": { "mnemonic": [{ "match": "char", "key": "d" }], "grid": [{ "match": "code", "key": "KeyG" }] }
+    },
+    {
+      "id": "hook",
+      "label": "Hook",
+      "description": "Pull one enemy.",
+      "slot": 7,
+      "defaults": { "mnemonic": [{ "match": "char", "key": "k" }], "grid": [{ "match": "code", "key": "KeyS" }] }
+    },
+    {
+      "id": "star-shell",
+      "label": "Star Shell",
+      "description": "Reveal ground around the Mortar.",
+      "slot": 7,
+      "defaults": { "mnemonic": [{ "match": "char", "key": "e" }], "grid": [{ "match": "code", "key": "KeyS" }] }
     },
     {
       "id": "economy",

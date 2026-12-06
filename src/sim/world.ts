@@ -5,6 +5,7 @@ import { circleBlocked, circleHitsAabb, idx, inBounds, nearestWalkable, tileBloc
 import { segmentClear } from './pathfind';
 import { makeRng } from './rng';
 import { edgeGap, inWeaponRange } from './rules';
+import { parseMap, type ParsedMap } from './mapA';
 import { liveRoster, rosterThreat, weltCount, type WaveRoster } from './waves';
 
 export type Kind =
@@ -34,7 +35,13 @@ export type Kind =
   | 'cairn'
   | 'ledger'
   | 'pit'
-  | 'rubble';
+  | 'rubble'
+  | 'ashlar'
+  | 'trench'
+  | 'granuloma'
+  | 'pearl'
+  | 'etcher'
+  | 'plug';
 export type Team = 'player' | 'bug' | 'neutral';
 export type Anim = 'idle' | 'move' | 'mine' | 'attack' | 'death' | 'repair' | 'brace' | 'construction' | 'gather_sedge' | 'carry_idle' | 'carry_move' | 'carry_sedge_idle' | 'carry_sedge_move' | 'quarry' | 'carry_hardpan_idle' | 'carry_hardpan_move' | 'working' | 'idle_dry';
 export type Job = 'none' | 'toSeam' | 'mining' | 'waiting' | 'toStake' | 'dropping' | 'repair';
@@ -82,6 +89,7 @@ export interface PathRequest {
   ey: number;
   radius: number;
   enemy?: boolean;
+  plug?: boolean;
 }
 
 export interface Entity {
@@ -211,6 +219,31 @@ export interface Entity {
   costS: number;
   costD: number;
   costN: number;
+  costH: number;
+  /** Rich Ring 2 node. A trip hauls 7 instead of 5. */
+  richNode: boolean;
+  trenchState: string;
+  trenchFill: number;
+  trenchCap: number;
+  trenchTier: string;
+  trenchLine: number;
+  trenchLeft: number;
+  trenchSpikes: boolean;
+  upgradeLeft: number;
+  upgradeTo: string;
+  shredUntil: number;
+  campRing: number;
+  campId: number;
+  stationX: number;
+  stationY: number;
+  alarmUntil: number;
+  cracked: boolean;
+  regrowIn: number;
+  pearlKind: string;
+  pearlLeft: number;
+  pearlHome: number;
+  carrying: string;
+  mass: number;
   supplyProvided: number;
   queue: ProdItem[];
   breaching: boolean;
@@ -294,6 +327,12 @@ export interface CreateOptions {
   startNaphtha?: number;
   /** Multiplies the opener, the calm, and a skipped-wave prep. */
   calmScale?: number;
+  /** Which ground to build. The game defaults to Six Spokes. Tests that omit this stay on the 3A map. */
+  map?: '3a' | 'A';
+  /** The Six Spokes file, required when map is A. */
+  mapText?: string;
+  etcher?: boolean;
+  plug?: boolean;
 }
 
 interface IncomingPath {
@@ -348,6 +387,7 @@ export class World {
   hardpanSeen = false;
   /** Tick when Flare may be cast again. */
   flareReady = 0;
+  flareReady2 = 0;
   readonly feed: { text: string; id: string }[] = [];
   cairnHinted = false;
   pulseCount = 0;
@@ -367,7 +407,7 @@ export class World {
   readonly welts: { x: number; y: number }[] = [];
   readonly announcedWelts: { x: number; y: number }[] = [];
   readonly flares: { x: number; y: number; until: number; radius: number }[] = [];
-  readonly pools: { x: number; y: number; r: number; dps: number; slow: number; ticks: number }[] = [];
+  readonly pools: { x: number; y: number; r: number; dps: number; slow: number; ticks: number; cauter: boolean }[] = [];
   enemiesKilled = 0;
   naphthaAlert = false;
   sealText = '';
@@ -382,6 +422,34 @@ export class World {
   /** First bug of this wave, for the intercept note. */
   firstSpawn: { x: number; y: number; wave: number } | null = null;
   private calmScale = 1;
+  mapId: '3a' | 'A' = '3a';
+  readonly voidTiles: Uint8Array;
+  pearls = 0;
+  mothers = 0;
+  pearlGround = 0;
+  pearlCarried = 0;
+  pearlBanked = 0;
+  pearlSpent = 0;
+  pearlReturned = 0;
+  inflammation = 0;
+  inflamWaves = 0;
+  inflamShown = '';
+  sunk = 0;
+  waveSpawned = 0;
+  waveKilled = 0;
+  waveSunk = 0;
+  victory = false;
+  drillLevel = 0;
+  readonly learned = new Set<string>();
+  research: { id: string; left: number; s: number; n: number; p: number; m: number } | null = null;
+  etcherOn = false;
+  plugOn = false;
+  fightBegan = 0;
+  bossWeltIds: string[] = [];
+  private trenchSerial = 1;
+  /** Bodies still to spawn before the elite or boss pack. */
+  private regularLeft = 0;
+  readonly plugCost: Float64Array;
 
   private readonly rng: () => number;
   private readonly enableSpawner: boolean;
@@ -406,14 +474,20 @@ export class World {
 
   constructor(data: GameData, opts: CreateOptions = {}) {
     this.data = data;
-    this.width = data.map.width;
-    this.height = data.map.height;
+    const six = opts.map === 'A' ? parseMap(opts.mapText ?? '') : null;
+    if (opts.map === 'A' && !opts.mapText) throw new Error('Six Spokes needs the map text');
+    this.mapId = six ? 'A' : '3a';
+    this.width = six?.width ?? data.map.width;
+    this.height = six?.height ?? data.map.height;
     this.grid = new Uint8Array(this.width * this.height);
     this.moveCost = new Float64Array(this.width * this.height);
     this.moveCost.fill(data.phase3.pathOpen);
     this.enemyCost = new Float64Array(this.width * this.height);
     this.enemyCost.fill(data.phase3.pathOpen);
+    this.plugCost = new Float64Array(this.width * this.height);
+    this.plugCost.fill(data.phase3.pathOpen);
     this.elevation = new Uint8Array(this.width * this.height);
+    this.voidTiles = new Uint8Array(this.width * this.height);
     this.fog = new Uint8Array(this.width * this.height);
     this.sinter = opts.startSinter ?? data.resources.start;
     this.sedge = data.phase2.sedgeStart;
@@ -422,14 +496,17 @@ export class World {
     this.rng = makeRng(opts.seed ?? 1);
     this.enableSpawner = opts.enableSpawner !== false && opts.miningRiggers === undefined;
     this.calmScale = opts.calmScale && opts.calmScale > 0 ? opts.calmScale : 1;
+    this.etcherOn = opts.etcher === true || this.data.phase3b.etcher.enabledInWaves;
+    this.plugOn = opts.plug === true || this.data.phase3b.plug.enabledInWaves;
     const opener = opts.startWave && opts.startWave > 1 ? data.phase3.prepCalmSeconds : data.phase2.waves.firstCalmSeconds;
     this.nextPackTick = Math.round(opener * this.calmScale * data.sim.tickHz);
     if (opts.startWave && opts.startWave > 1) {
       this.nextPack = Math.floor(opts.startWave);
       this.wavesCleared = this.nextPack - 1;
     }
-    this.buildTerrain(opts.miningRiggers !== undefined);
-    const [sx, sy] = data.map.stakeTile;
+    if (six) this.installSixSpokes(six);
+    else this.buildTerrain(opts.miningRiggers !== undefined);
+    const [sx, sy] = six ? [six.stake.x, six.stake.y] : data.map.stakeTile;
     const fw = data.stake.footprint[0];
     const fh = data.stake.footprint[1];
     const stake = this.spawnStake(sx + fw / 2, sy + fh / 2, sx, sy, fw, fh);
@@ -440,7 +517,7 @@ export class World {
       for (let i = 0; i < opts.miningRiggers; i++) {
         this.spawnUnit('rigger', 'player', 50.7, 46.4 + i * 0.7, false);
       }
-    } else {
+    } else if (!six) {
       for (const [tx, ty] of data.map.seams) this.addSeam(tx, ty);
       for (const [tx, ty] of data.map.thickets) this.addThicket(tx, ty);
       for (const [tx, ty] of data.map.vents ?? []) this.addVent(tx, ty, data.phase3.homeVent);
@@ -465,6 +542,97 @@ export class World {
       this.announceWelts();
     this.rallyOnHomeSeam();
     this.updateFog();
+  }
+
+  /** Six Spokes: resources, camps, and high ground from the text grid. */
+  private installSixSpokes(map: ParsedMap): void {
+    this.bossWeltIds = map.bossWelts.slice();
+    this.grid.set(map.grid);
+    this.elevation.set(map.elevation);
+    this.voidTiles.set(map.voidTiles);
+    this.rockTiles.push(...map.rocks);
+    for (let i = 0; i < map.ramp.length; i++) {
+      if (!map.ramp[i]) continue;
+      this.moveCost[i] = this.data.phase3.pathRamp;
+      this.enemyCost[i] = this.data.phase3.pathRamp;
+    }
+    const nearCairn = (x: number, y: number) => map.cairnSites.some((site) => Math.hypot(x - (site.x + site.w / 2), y - (site.y + site.h / 2)) < 16);
+    for (const seam of map.seams) {
+      const rich = seam.char === 'S';
+      const amount = rich ? 1200 : nearCairn(seam.x, seam.y) ? this.data.phase3.cairnSeam : this.data.resources.seamAmount;
+      const node = this.addSeam(seam.x, seam.y, amount);
+      node.richNode = rich;
+      node.footW = seam.w;
+      node.footH = seam.h;
+    }
+    for (const vent of map.vents) {
+      const amount = vent.char === 'N' ? this.data.phase3.richVent : this.data.phase3.homeVent;
+      this.addVent(vent.x, vent.y, amount);
+    }
+    for (const pan of map.hardpan) this.addHardpan(pan.x, pan.y, pan.w, pan.h);
+    for (const thicket of map.thickets) this.addThicket(thicket.x, thicket.y);
+    for (const site of map.cairnSites) this.addCairnMark(site);
+    for (const camp of map.camps) this.addCamp(camp);
+    for (const welt of map.welts) this.addWelt(welt.x + 0.5, welt.y + 0.5);
+    const stake = map.stake;
+    for (let i = 0; i < 6; i++) {
+      const x = stake.x + 0.8 + (i % 3) * 0.9;
+      const y = stake.y + stake.h + 1.2 + Math.floor(i / 3) * 0.9;
+      this.spawnUnit('rigger', 'player', x, y, false);
+    }
+  }
+
+  private addCairnMark(site: { x: number; y: number; w: number; h: number }): void {
+    const mark = this.makeEntity('cairn', 'neutral', site.x + site.w / 2, site.y + site.h / 2);
+    mark.name = 'Cairn site';
+    mark.sprite = 'cairn_site_marker';
+    mark.radius = 1.2;
+    mark.tileX = site.x;
+    mark.tileY = site.y;
+    mark.footW = site.w;
+    mark.footH = site.h;
+    mark.hp = 1;
+    mark.maxHp = 1;
+    mark.ignoreCollision = true;
+    mark.attacks = false;
+    this.entities.push(mark);
+    this.index.set(mark.id, mark);
+  }
+
+  private addCamp(camp: { char: string; x: number; y: number; w: number; h: number }): void {
+    const ring = camp.char === '1' ? 1 : camp.char === '2' ? 2 : 3;
+    const spec = ring === 1 ? this.data.phase3b.camps.r1 : ring === 2 ? this.data.phase3b.camps.r2 : this.data.phase3b.camps.r3;
+    const body = this.makeEntity('granuloma', 'bug', camp.x + camp.w / 2, camp.y + camp.h / 2);
+    body.name = ring === 3 ? 'Granuloma R3' : ring === 2 ? 'Granuloma R2' : 'Granuloma R1';
+    body.sprite = ring === 3 ? 'granuloma_r3' : ring === 2 ? 'granuloma_r2' : 'granuloma_r1';
+    body.hp = spec.hp;
+    body.maxHp = spec.hp;
+    body.armor = spec.armor;
+    body.radius = spec.radius;
+    body.tileX = camp.x;
+    body.tileY = camp.y;
+    body.footW = camp.w;
+    body.footH = camp.h;
+    body.structure = true;
+    body.campRing = ring;
+    body.attacks = false;
+    body.armorType = 'Structure';
+    this.entities.push(body);
+    this.index.set(body.id, body);
+    const guards = spec.guards as Record<string, number>;
+    let n = 0;
+    for (const [kind, count] of Object.entries(guards)) {
+      for (let i = 0; i < count; i++) {
+        const ang = (n / 12) * Math.PI * 2;
+        n += 1;
+        const guard = this.spawnUnit(kind, 'bug', body.x + Math.cos(ang) * (camp.w / 2 + 1.4), body.y + Math.sin(ang) * (camp.h / 2 + 1.4), false);
+        guard.camp = true;
+        guard.campId = body.id;
+        guard.stationX = guard.x;
+        guard.stationY = guard.y;
+        guard.mass = this.data.phase3b.mass[kind as keyof typeof this.data.phase3b.mass] ?? guard.mass;
+      }
+    }
   }
 
   private buildTerrain(skipDressing: boolean): void {
@@ -682,6 +850,7 @@ export class World {
     e.cleaveRadius = def.cleaveRadius ?? 0;
     e.braceArmor = def.braceArmor ?? 0;
     e.threat = def.threat ?? 0;
+    e.mass = def.mass ?? this.data.phase3b.mass[kind as keyof typeof this.data.phase3b.mass] ?? 0;
     e.stopAtRange = def.stopAtRange === true;
     e.prefersHigh = def.prefersHigh === true;
     e.elite = kind === 'scute' && def.sprite === 'bug_scute_hardened';
@@ -805,6 +974,30 @@ export class World {
       costS: 0,
       costD: 0,
       costN: 0,
+      costH: 0,
+      richNode: false,
+      trenchState: '',
+      trenchFill: 0,
+      trenchCap: 0,
+      trenchTier: '',
+      trenchLine: 0,
+      trenchLeft: 0,
+      trenchSpikes: false,
+      upgradeLeft: 0,
+      upgradeTo: '',
+      shredUntil: 0,
+      campRing: 0,
+      campId: 0,
+      stationX: 0,
+      stationY: 0,
+      alarmUntil: 0,
+      cracked: false,
+      regrowIn: 0,
+      pearlKind: '',
+      pearlLeft: 0,
+      pearlHome: 0,
+      carrying: '',
+      mass: 0,
       supplyProvided: 0,
       queue: [],
       breaching: false,
@@ -961,6 +1154,7 @@ export class World {
     if (this.naphtha < def.costN) return this.data.strings.notEnoughNaphtha;
     if (kind === 'derrick') return this.ventRefusal(tileX, tileY);
     if (kind === 'cairn') return this.cairnRefusal(tileX, tileY);
+    if (this.tooClose(tileX, tileY)) return 'Too close to a Granuloma or Welt';
     if (!this.footClear(tileX, tileY, def.footprint[0], def.footprint[1])) return this.data.strings.cantPlace;
     return '';
   }
@@ -1027,6 +1221,7 @@ export class World {
     this.resolveCollisions();
     this.updateFacingAndAnim();
     this.sweepCorpses();
+    this.stepLive();
     this.updateFog();
   }
 
@@ -1457,6 +1652,7 @@ export class World {
       ey: spot.y,
       radius: Math.max(0.05, radius),
       enemy: u.team === 'bug',
+      plug: u.kind === 'plug',
     });
   }
 
@@ -1474,7 +1670,7 @@ export class World {
   }
 
   private updateDirector(): void {
-    if (this.stakeLost || !this.stake) return;
+    if (this.stakeLost || !this.stake || this.victory) return;
     if (!this.fighting) {
       if (this.tickCount < this.nextPackTick) return;
       this.beginWave();
@@ -1491,6 +1687,8 @@ export class World {
       this.waveRoster = null;
       this.nextPack += 1;
       this.nextPackTick = this.tickCount + this.secs(this.data.phase2.waves.calmSeconds * this.calmScale);
+      if (this.wavesCleared >= this.data.phase3b.victoryWave) this.victory = true;
+      this.tickCamps();
       this.announceWelts();
     }
   }
@@ -1597,6 +1795,17 @@ export class World {
     if (!stake) return;
     for (const u of this.entities) {
       if (u.dead || u.team !== 'bug') continue;
+      if (u.camp && this.tickCount > u.alarmUntil && Math.hypot(u.x - u.stationX, u.y - u.stationY) > u.leash) {
+        u.targetId = 0;
+        u.chasing = false;
+        this.setGoal(u, u.stationX, u.stationY);
+        u.hp = Math.min(u.maxHp, u.hp + 4 / this.data.sim.tickHz);
+        continue;
+      }
+      if (u.kind === 'plug') {
+        this.seekTrench(u);
+        continue;
+      }
       const prey = this.burrPrey(u);
       if (prey) {
         if (!u.chasing) {
@@ -1626,6 +1835,16 @@ export class World {
       } else {
         u.chasing = false;
         u.targetId = 0;
+      }
+      if (u.camp && this.tickCount > u.alarmUntil) {
+        const home = Math.hypot(u.x - u.stationX, u.y - u.stationY);
+        if (home > 0.35) this.setGoal(u, u.stationX, u.stationY);
+        else {
+          u.hasGoal = false;
+          u.vx = 0;
+          u.vy = 0;
+        }
+        continue;
       }
       if (stake.dead) continue;
       if (u.breaching) {
@@ -2198,7 +2417,7 @@ export class World {
     if (landed) this.applyHit(u, target, u.damage);
     this.events.push({
       kind: 'shot',
-      id: u.kind,
+      id: u.kind === 'rigger' ? 'rigger-scratch' : u.kind,
       x: u.x,
       y: u.y,
       text: landed ? String(target.id) : '',
@@ -2214,7 +2433,7 @@ export class World {
       }
     }
     if (landed && u.weapon === 'fire' && u.poolRadius > 0) {
-      this.pools.push({ x: target.x, y: target.y, r: u.poolRadius, dps: u.poolDps, slow: u.poolSlow, ticks: u.poolTicks });
+      this.pools.push({ x: target.x, y: target.y, r: u.poolRadius, dps: u.poolDps, slow: u.poolSlow, ticks: u.poolTicks, cauter: u.pathName === 'cauter' });
     }
     u.cooldown = u.attackInterval;
     u.backswing = u.backswingMax;
@@ -2228,14 +2447,71 @@ export class World {
   }
 
   private applyHit(u: Entity, target: Entity, damage: number): void {
-    if (target.dead) return;
+    if (target.dead || target.cracked || target.kind === 'trench' || target.kind === 'pearl') return;
     if (target.kind === 'rigger' && target.team === 'player' && u.team !== target.team) target.retaliate = u.id;
     if (target.kind === 'cairn' && u.team !== 'player') this.cairnHit(target);
+    let dealt = damage + this.drillHit(u, target);
+    if (u.kind === 'carbine' && this.learned.has('sabot') && target.armorType === 'Armored') dealt += 4;
+    let armor = target.armor;
+    if (u.weapon === 'acid') armor = 0;
+    if (target.kind === 'ashlar') {
+      const claw = u.weapon === 'claw' || u.weapon === 'crush';
+      armor = claw ? target.armor : 0;
+      if (u.weapon === 'acid' && this.learned.has('buttress')) dealt *= this.data.phase3b.ashlar.acidFraction;
+    }
     target.hp -= resolveHit(
-      { damage, weapon: u.weapon, bonusLight: u.bonusLight, bonusStructure: u.bonusStructure },
-      { armor: target.armor, armorType: target.armorType },
+      { damage: dealt, weapon: u.weapon, bonusLight: u.bonusLight, bonusStructure: u.bonusStructure },
+      { armor, armorType: target.armorType },
     );
+    if (u.kind === 'etcher') {
+      target.shredUntil = this.tickCount + 112;
+      target.armor = Math.max(0, target.baseArmor - 2);
+    }
+    if (target.kind === 'granuloma') this.alertCamp(target);
+    if (u.pathName === 'chain') this.chainJump(u, target, dealt);
     if (target.hp <= 0) this.kill(target);
+  }
+
+  /** Flat drill damage on a discrete shot. Beams add their cap when the path is chosen. */
+  private drillHit(u: Entity, target: Entity): number {
+    if (u.team !== 'player' || this.drillLevel <= 0 || u.weapon === 'beam') return 0;
+    const bonus = this.data.phase3b.research.weaponBonus;
+    if (u.kind === 'carbine') return bonus.carbine * this.drillLevel;
+    if (u.kind === 'gaff') return bonus.gaff * this.drillLevel;
+    if (u.kind === 'mortar') return bonus.mortar * this.drillLevel;
+    if (u.kind === 'sconce' && (u.pathName === 'hail' || u.pathName === 'chain') && target.armorType === 'Light') return bonus.hail * this.drillLevel;
+    if (u.kind === 'sconce' && !u.pathName) return bonus.sconce * this.drillLevel;
+    return 0;
+  }
+
+  /** Chain: up to three more bodies, each the nearest new one within 2 tiles, at 75%. */
+  private chainJump(u: Entity, first: Entity, damage: number): void {
+    const spec = this.data.phase3b.t2.chain;
+    let from = first;
+    let dealt = damage;
+    const seen = new Set<number>([first.id]);
+    for (let jump = 0; jump < spec.jumps; jump++) {
+      dealt *= spec.jumpFalloff;
+      let next: Entity | null = null;
+      let best = spec.jumpTiles;
+      for (const other of this.entities) {
+        if (other.dead || other.team === u.team || other.team === 'neutral' || seen.has(other.id)) continue;
+        const dist = Math.hypot(other.x - from.x, other.y - from.y);
+        if (dist <= best) {
+          best = dist;
+          next = other;
+        }
+      }
+      if (!next) break;
+      seen.add(next.id);
+      next.hp -= resolveHit(
+        { damage: dealt, weapon: u.weapon, bonusLight: u.bonusLight, bonusStructure: 0 },
+        { armor: next.armor, armorType: next.armorType },
+      );
+      this.events.push({ kind: 'shot', id: 'chain', x: from.x, y: from.y, text: String(next.id), fx: from.x, fy: from.y, tx: next.x, ty: next.y });
+      if (next.hp <= 0) this.kill(next);
+      from = next;
+    }
   }
 
   private updateBeam(u: Entity): void {
@@ -2264,6 +2540,8 @@ export class World {
 
   private combatTarget(u: Entity): Entity | null {
     if (u.team === 'bug') {
+      if (u.kind === 'etcher') return this.etcherTarget(u);
+      if (u.kind === 'plug') return null;
       const target = this.index.get(u.targetId);
       return target && !target.dead ? target : null;
     }
@@ -2285,6 +2563,7 @@ export class World {
       }
       return target;
     }
+    if (u.kind === 'rigger' && u.job === 'repair' && this.learned.has('fieldkit')) return null;
     if (u.kind === 'rigger') {
       const foe = this.index.get(u.retaliate);
       if (!foe || foe.dead || !this.sees(u, foe)) return null;
@@ -2393,7 +2672,7 @@ export class World {
         dirX /= len;
         dirY /= len;
       }
-      const slow = u.slowTicks > 0 ? 0.7 : 1;
+      const slow = (u.slowTicks > 0 ? 0.7 : 1) * (u.carrying === 'mother' ? this.data.phase3b.pearls.carrySlow : 1);
       const desiredX = dirX * u.speed * slow;
       const desiredY = dirY * u.speed * slow;
       const delta = u.speed / Math.max(1, u.accelTicks);
@@ -2740,6 +3019,7 @@ export class World {
 
   private kill(e: Entity): void {
     if (e.dead) return;
+    if (e.carrying === 'mother') this.spillPearl(e);
     e.dead = true;
     e.hp = 0;
     e.deathTick = this.tickCount;
@@ -2756,7 +3036,10 @@ export class World {
       this.sound('unit.burr.death', e.x, e.y);
     }
     if (e.kind === 'fray') this.sound('unit.fray.death', e.x, e.y);
-    if (e.team === 'bug') this.enemiesKilled++;
+    if (e.team === 'bug' && e.kind !== 'granuloma' && e.campId === 0) {
+      this.enemiesKilled++;
+      this.waveKilled++;
+    }
     if (e.kind === 'derrick') {
       this.postFeed(`! ${this.data.strings.derrickLost}`, 'alert.derrick');
       this.sound('alert.derrick', e.x, e.y);
@@ -2943,6 +3226,61 @@ export class World {
     this.pending.push({ kind: 'flare', x, y });
   }
 
+  /** Victory Continue. The next wave keeps the normal calm. */
+  issueContinue(): void {
+    this.victory = false;
+  }
+
+  /** Start a Ledger lesson. One slot, paid up front, cancel refunds all of it. */
+  issueResearch(id: string): void {
+    if (this.research) {
+      this.notice = 'Research busy';
+      return;
+    }
+    if (this.learned.has(id)) {
+      this.notice = 'Already learned';
+      return;
+    }
+    const drills = this.data.phase3b.research.drills;
+    if (id.startsWith('drill-')) {
+      const level = Number(id.slice(6));
+      const cost = drills[level - 1];
+      if (!cost || level !== this.drillLevel + 1) return;
+      if (this.sinter < cost.costS || this.naphtha < cost.costN) {
+        this.notice = 'Not enough Sinter';
+        return;
+      }
+      this.sinter -= cost.costS;
+      this.naphtha -= cost.costN;
+      this.research = { id, left: this.secs(cost.seconds), s: cost.costS, n: cost.costN, p: 0, m: 0 };
+      return;
+    }
+    const schema = this.data.phase3b.research.schemas[id as keyof typeof this.data.phase3b.research.schemas];
+    if (!schema) return;
+    const common = schema.mother ? 0 : schema.pearls;
+    const mother = schema.mother ? schema.pearls : 0;
+    if (this.pearls < common || this.mothers < mother) {
+      this.notice = 'Not enough Pearls';
+      return;
+    }
+    this.pearls -= common;
+    this.mothers -= mother;
+    this.pearlSpent += common + mother;
+    const seconds = schema.mother ? this.data.phase3b.research.motherSeconds : this.data.phase3b.research.schemaSeconds;
+    this.research = { id, left: this.secs(seconds), s: 0, n: 0, p: common, m: mother };
+  }
+
+  issueCancelResearch(): void {
+    const job = this.research;
+    if (!job) return;
+    this.sinter += job.s;
+    this.naphtha += job.n;
+    this.pearls += job.p;
+    this.mothers += job.m;
+    this.pearlSpent = Math.max(0, this.pearlSpent - job.p - job.m);
+    this.research = null;
+  }
+
   issueBrace(ids: number[]): void {
     this.pending.push({ kind: 'brace', ids: ids.slice() });
   }
@@ -2959,10 +3297,10 @@ export class World {
     return this.tileVisibleTo(viewer, Math.floor(target.x), Math.floor(target.y));
   }
 
-  waveInfo(): { wave: number; seconds: number; threat: number; fighting: boolean; eliteSoon: boolean; bossSoon: boolean } {
+  waveInfo(): { wave: number; seconds: number; threat: number; fighting: boolean; eliteSoon: boolean; bossSoon: boolean; left: number; up: number; inflammation: number } {
     const wave = this.fighting && this.waveRoster ? this.waveRoster.wave : this.nextPack;
     const ahead = liveRoster(wave + 2);
-    const until = this.fighting ? this.fightUntil : this.nextPackTick;
+    const until = this.nextPackTick;
     const roster = this.waveRoster ?? liveRoster(Math.max(1, this.nextPack));
     return {
       wave,
@@ -2971,6 +3309,9 @@ export class World {
       fighting: this.fighting,
       eliteSoon: ahead.elite,
       bossSoon: ahead.boss,
+      left: this.bugsLeft() + this.spawnQueue.length + this.pulseQueue.length,
+      up: Math.max(0, (this.tickCount - this.fightBegan) / this.data.sim.tickHz),
+      inflammation: this.inflammation,
     };
   }
 
@@ -3021,6 +3362,7 @@ export class World {
     this.sinter += paid.s;
     this.sedge += paid.d;
     this.naphtha += paid.n;
+    this.hardpan += paid.h;
     for (const item of entity.queue) this.sinter += item.cost;
     entity.queue = [];
     this.paintFoot(entity, false);
@@ -3028,18 +3370,21 @@ export class World {
   }
 
   /** What Demolish pays back. A wall under construction pays the whole cost. */
-  private refundOf(entity: Entity): { s: number; d: number; n: number } {
+  private refundOf(entity: Entity): { s: number; d: number; n: number; h: number } {
+    if (entity.kind === 'ashlar' && entity.constructLeft <= 0) {
+      return { s: 0, d: 0, n: 0, h: entity.costH * this.data.phase3b.ashlar.demolishHardpan };
+    }
     if (entity.constructLeft > 0) {
       const ratio = this.data.sim.constructRefund;
-      return { s: entity.costS * ratio, d: entity.costD * ratio, n: entity.costN * ratio };
+      return { s: entity.costS * ratio, d: entity.costD * ratio, n: entity.costN * ratio, h: entity.costH * ratio };
     }
     const kind = entity.kind as string;
     if (kind === 'wattle' || kind === 'gate' || kind === 'ashlar') {
       const ratio = this.data.sim.terrainRefund;
-      return { s: entity.costS * ratio, d: entity.costD * ratio, n: 0 };
+      return { s: entity.costS * ratio, d: entity.costD * ratio, n: 0, h: 0 };
     }
     const ratio = this.data.sim.finishedRefund;
-    return { s: entity.costS * ratio, d: entity.costD * ratio, n: entity.costN * ratio };
+    return { s: entity.costS * ratio, d: entity.costD * ratio, n: entity.costN * ratio, h: 0 };
   }
 
   private trainOn(host: Entity, unit: string): TrainDef | undefined {
@@ -3047,7 +3392,46 @@ export class World {
   }
 
   /** Places each tile or says why it cannot. A missing requirement refuses the whole order. */
+  /** A dragged trench line. Each tile is one segment of the same ditch. */
+  private digLine(tier: 'shallow' | 'deep', tiles: { x: number; y: number }[]): void {
+    const spec = this.data.phase3b.trench[tier];
+    const line = this.trenchSerial++;
+    for (const tile of tiles) {
+      if (this.sinter < spec.costS) {
+        this.say(this.data.strings.notEnoughSinter);
+        break;
+      }
+      if (!inBounds(tile.x, tile.y, this.width, this.height) || this.grid[idx(tile.x, tile.y, this.width)] !== 0 || this.tooClose(tile.x, tile.y)) {
+        this.say(this.data.strings.cantPlace);
+        continue;
+      }
+      this.sinter -= spec.costS;
+      const trench = this.makeEntity('trench', 'player', tile.x + 0.5, tile.y + 0.5);
+      trench.name = tier === 'deep' ? 'Deep Trench' : 'Shallow Trench';
+      trench.trenchTier = tier;
+      trench.trenchState = 'digging';
+      trench.trenchCap = spec.capacity;
+      trench.trenchLine = line;
+      trench.trenchLeft = this.secs(spec.digSeconds);
+      trench.tileX = tile.x;
+      trench.tileY = tile.y;
+      trench.costS = spec.costS;
+      trench.radius = 0.4;
+      trench.structure = true;
+      trench.ignoreCollision = true;
+      trench.sprite = 'trench';
+      trench.hp = 1;
+      trench.maxHp = 1;
+      this.entities.push(trench);
+      this.index.set(trench.id, trench);
+    }
+  }
+
   private buildAt(building: string, tiles: { x: number; y: number }[]): void {
+    if (building === 'trench' || building === 'trench-deep') {
+      this.digLine(building === 'trench-deep' ? 'deep' : 'shallow', tiles);
+      return;
+    }
     const def = this.data.structures[building];
     if (!def) return;
     const missing = this.missingRequirement(def.requires);
@@ -3073,6 +3457,17 @@ export class World {
         refused = true;
         break;
       }
+      if ((def.costH ?? 0) > this.hardpan) {
+        this.say('Not enough Hardpan');
+        refused = true;
+        break;
+      }
+      const standing = this.entities.find((entity) => !entity.dead && entity.tileX === tile.x && entity.tileY === tile.y && (entity.kind === 'wattle' || entity.kind === 'gate'));
+      if (building === 'ashlar' && standing) {
+        this.refaceAshlar(standing);
+        placedAny = true;
+        continue;
+      }
       const why = this.placeSpotRefusal(building, tile.x, tile.y);
       if (why) {
         this.say(why);
@@ -3088,6 +3483,17 @@ export class World {
       this.sinter -= def.costS;
       this.sedge -= def.costD;
       this.naphtha -= def.costN;
+      this.hardpan -= def.costH ?? 0;
+      if (building === 'ashlar') {
+        placed.costH = def.costH ?? 0;
+        placed.constructLeft = this.secs(this.data.phase3b.ashlar.timeSeconds);
+        placed.constructTotal = placed.constructLeft;
+        placed.maxHp = this.data.phase3b.ashlar.hp;
+        placed.hp = placed.maxHp;
+        placed.armor = this.data.phase3b.ashlar.armor;
+        placed.baseArmor = placed.armor;
+        if (this.learned.has('buttress')) this.growWall(placed, this.data.phase3b.ashlar.buttressHp);
+      }
       placedAny = true;
     }
     if (placedAny && !refused) this.notice = '';
@@ -3339,7 +3745,12 @@ export class World {
 
   private updateConstruction(): void {
     for (const entity of this.entities) {
-      if (entity.dead || entity.constructLeft <= 0) continue;
+      if (entity.dead) continue;
+      if (entity.upgradeLeft > 0) {
+        entity.upgradeLeft--;
+        if (entity.upgradeLeft <= 0) this.finishT2(entity);
+      }
+      if (entity.constructLeft <= 0) continue;
       entity.constructLeft--;
       if (entity.constructLeft > 0) continue;
       entity.operational = true;
@@ -3363,10 +3774,13 @@ export class World {
       const ticks = Math.max(1, this.secs(spec.seconds));
       const sinterStep = spec.sinter / ticks;
       const sedgeStep = spec.sedge / ticks;
-      if (this.sinter < sinterStep || this.sedge < sedgeStep) continue;
+      const hardpanStep = target.kind === 'ashlar' ? (target.costH * this.data.phase3b.ashlar.repairFraction) / ticks : 0;
+      if (this.sinter < sinterStep || this.sedge < sedgeStep || this.hardpan < hardpanStep) continue;
       this.sinter -= sinterStep;
       this.sedge -= sedgeStep;
-      target.hp = Math.min(target.maxHp, target.hp + target.maxHp / ticks);
+      this.hardpan -= hardpanStep;
+      const rate = this.learned.has('fieldkit') ? this.data.phase3b.abilities.repairRate : 1;
+      target.hp = Math.min(target.maxHp, target.hp + (target.maxHp / ticks) * rate);
       if (target.hp >= target.maxHp - 0.01) {
         target.hp = target.maxHp;
         this.finishOrder(unit);
@@ -3381,6 +3795,7 @@ export class World {
     if (target.kind === 'wattle') return table.wattle;
     if (target.kind === 'gate') return table.gate;
     if (target.kind === 'sconce') return table.sconce;
+    if (target.kind === 'ashlar') return { sinter: target.costS * this.data.phase3b.ashlar.repairFraction, sedge: 0, seconds: this.data.phase3b.ashlar.timeSeconds };
     return null;
   }
 
@@ -3421,7 +3836,7 @@ export class World {
       const pool = this.pools[i];
       pool.ticks--;
       for (const entity of this.entities) {
-        if (entity.dead || entity.team !== 'bug') continue;
+        if (entity.dead || entity.cracked || entity.team !== 'bug') continue;
         if (Math.hypot(entity.x - pool.x, entity.y - pool.y) > pool.r + entity.radius) continue;
         entity.slowTicks = 2;
         const fire = entity.armorType === 'Armored' || entity.armorType === 'Massive' ? 0.5 : 1;
@@ -3434,16 +3849,26 @@ export class World {
 
   private castFlare(x: number, y: number): void {
     const flare = this.data.phase2.flare;
-    if (x < 0 || y < 0 || x >= this.width || y >= this.height) {
+    const tx = Math.floor(x);
+    const ty = Math.floor(y);
+    const off = x < 0 || y < 0 || x >= this.width || y >= this.height;
+    const empty = !off && this.voidTiles[idx(tx, ty, this.width)] === 1;
+    if (off || empty) {
       this.say(this.data.strings.flareBounds);
+      this.sound('ui.error', x, y);
       return;
     }
-    if (this.tickCount < this.flareReady) {
-      const left = Math.ceil((this.flareReady - this.tickCount) / this.data.sim.tickHz);
+    const charges = this.learned.has('flareplus') ? this.data.phase3b.flareCharges : 1;
+    const ready = this.flareReady <= this.tickCount || (charges > 1 && this.flareReady2 <= this.tickCount);
+    if (!ready) {
+      const soon = charges > 1 ? Math.min(this.flareReady, this.flareReady2) : this.flareReady;
+      const left = Math.ceil((soon - this.tickCount) / this.data.sim.tickHz);
       this.say(`${this.data.strings.flareRecharging} ${left}s`);
       return;
     }
-    this.flareReady = this.tickCount + this.secs(this.data.sim.flareCooldownSeconds);
+    const wait = this.secs(this.data.sim.flareCooldownSeconds);
+    if (this.flareReady <= this.tickCount) this.flareReady = this.tickCount + wait;
+    else this.flareReady2 = this.tickCount + wait;
     this.flares.push({ x, y, radius: flare.radius, until: this.tickCount + this.secs(flare.durationSeconds) });
     this.sound('struct.flare', x, y);
   }
@@ -3490,6 +3915,10 @@ export class World {
 
   private upgradeSconce(id: number, path: string): void {
     const sconce = this.index.get(id);
+    if (path === 'chain' || path === 'transit' || path === 'cauter') {
+      this.beginT2(sconce, path);
+      return;
+    }
     const def = this.data.structures.sconce?.paths?.[path] as SconcePath | undefined;
     if (!sconce || sconce.dead || sconce.kind !== 'sconce' || !sconce.operational || sconce.pathName || !def) {
       this.sound('ui.error', sconce?.x ?? 0, sconce?.y ?? 0);
@@ -3552,7 +3981,15 @@ export class World {
 
   private beginWave(): void {
     const roster = liveRoster(this.nextPack);
-    this.armWave(roster, this.bodiesOf(roster));
+    this.fightBegan = this.tickCount;
+    this.waveSpawned = 0;
+    this.waveKilled = 0;
+    this.waveSunk = 0;
+    const bodies = this.bodiesOf(roster);
+    this.addInflammation(roster, bodies);
+    this.armWave(roster, bodies);
+    if (this.inflamWaves > 0) this.inflamWaves -= 1;
+    if (this.inflamWaves <= 0) this.inflammation = 0;
     const sting = roster.boss ? 'ui.wave.boss' : roster.elite ? 'ui.wave.elite' : 'ui.wave.telegraph';
     this.sound(sting, this.stake?.x ?? 0, this.stake?.y ?? 0);
   }
@@ -3563,6 +4000,9 @@ export class World {
   }
 
   private armWave(roster: WaveRoster, kinds: string[]): void {
+    this.waveSpawned = kinds.length;
+    const packs = roster.packBurr + roster.packScute + roster.packQuill;
+    this.regularLeft = Math.max(0, kinds.length - packs);
     this.waveRoster = roster;
     this.fighting = true;
     this.spawnQueue.length = 0;
@@ -3599,6 +4039,24 @@ export class World {
     return kinds;
   }
 
+  /** Extra Fray and Burr bought with the inflammation budget, after D(N). */
+  private addInflammation(roster: WaveRoster, kinds: string[]): void {
+    if (this.inflammation <= 0) return;
+    const extra = rosterThreat(roster) * this.inflammation;
+    const burrs = Math.floor(extra / 2);
+    const frays = Math.floor((extra - burrs) / 0.5);
+    const filler: string[] = [];
+    for (let i = 0; i < burrs; i++) filler.push('burr');
+    for (let i = 0; i < frays; i++) filler.push('fray');
+    const packs = roster.packBurr + roster.packScute + roster.packQuill;
+    kinds.splice(Math.max(0, kinds.length - packs), 0, ...filler);
+    const shown = this.inflammation >= 0.3 ? '+30% · cap' : `+${Math.round(this.inflammation * 100)}%`;
+    if (shown !== this.inflamShown) {
+      this.inflamShown = shown;
+      this.postFeed(`. Inflammation ${shown}`, 'ui.wave.telegraph');
+    }
+  }
+
   private spawnWavePieces(): void {
     if (this.pulsesDone < this.pulseCount && this.tickCount >= this.nextPulseTick && this.pulseQueue.length > 0) {
       const left = this.pulseCount - this.pulsesDone;
@@ -3609,7 +4067,7 @@ export class World {
       this.pulsesDone++;
       this.nextPulseTick += this.secs(this.data.phase3.pulseGapSeconds);
     }
-    while (this.spawnQueue.length > 0 && this.bugsLeft() < this.data.phase3.enemyCap) {
+    while (this.spawnQueue.length > 0 && this.livePressure() < this.data.phase3.enemyCap) {
       const kind = this.spawnQueue.shift()!;
       this.spawnBug(kind);
     }
@@ -3617,7 +4075,11 @@ export class World {
 
   private spawnBug(kind: string): void {
     if (this.announcedWelts.length === 0) return;
-    const welt = this.announcedWelts[Math.floor(this.rng() * this.announcedWelts.length)];
+    const pack = this.regularLeft <= 0;
+    if (this.regularLeft > 0) this.regularLeft -= 1;
+    const bosses = pack ? this.bossWeltSpots() : [];
+    const pool = bosses.length > 0 ? bosses : this.announcedWelts;
+    const welt = pool[Math.floor(this.rng() * pool.length)];
     const unit = this.spawnUnit(kind, 'bug', welt.x, welt.y, false);
     const spot = this.nearestFree(unit) ?? { x: welt.x, y: welt.y };
     const jx = spot.x + (this.rng() - 0.5) * 0.6;
@@ -3658,7 +4120,21 @@ export class World {
 
   private bugsLeft(): number {
     let count = 0;
-    for (const entity of this.entities) if (!entity.dead && entity.team === 'bug') count++;
+    for (const entity of this.entities) {
+      if (entity.dead || entity.team !== 'bug') continue;
+      if (entity.kind === 'granuloma' || entity.campId > 0) continue;
+      count++;
+    }
+    return count;
+  }
+
+  /** Wave enemies plus camp guards. The 250 cap counts both and never culls. */
+  private livePressure(): number {
+    let count = 0;
+    for (const entity of this.entities) {
+      if (entity.dead || entity.team !== 'bug' || entity.kind === 'granuloma') continue;
+      count++;
+    }
     return count;
   }
 
@@ -3770,6 +4246,7 @@ export class World {
   private placeSpotRefusal(kind: string, tileX: number, tileY: number): string {
     if (kind === 'derrick') return this.ventRefusal(tileX, tileY);
     if (kind === 'cairn') return this.cairnRefusal(tileX, tileY);
+    if (this.tooClose(tileX, tileY)) return 'Too close to a Granuloma or Welt';
     const def = this.data.structures[kind];
     if (!def) return this.data.strings.cantPlace;
     if (!this.footClear(tileX, tileY, def.footprint[0], def.footprint[1])) return this.data.strings.cantPlace;
@@ -3826,6 +4303,17 @@ export class World {
   private siteNear(tileX: number, tileY: number): { x: number; y: number } | null {
     let best: { x: number; y: number } | null = null;
     let bestD = this.data.phase3.cairnMagnet;
+    if (this.mapId === 'A') {
+      for (const site of this.entities) {
+        if (site.dead || site.kind !== 'cairn' || site.operational) continue;
+        const dist = Math.hypot(tileX - site.tileX, tileY - site.tileY);
+        if (dist <= bestD) {
+          bestD = dist;
+          best = { x: site.tileX, y: site.tileY };
+        }
+      }
+      return best;
+    }
     for (const site of this.data.map.cairnSites ?? []) {
       const dist = Math.hypot(tileX - site.x, tileY - site.y);
       if (dist <= bestD) {
@@ -3837,7 +4325,7 @@ export class World {
   }
 
   private siteTaken(x: number, y: number): boolean {
-    return this.entities.some((entity) => !entity.dead && entity.kind === 'cairn' && entity.tileX === x && entity.tileY === y);
+    return this.entities.some((entity) => !entity.dead && entity.kind === 'cairn' && entity.operational && entity.tileX === x && entity.tileY === y);
   }
 
   derrickOn(vent: Entity): boolean {
@@ -3863,6 +4351,7 @@ export class World {
     if (node.kind === 'vent') return this.data.phase3.naphthaCarry;
     if (node.kind === 'hardpan') return this.data.phase3.hardpanCarry;
     if (node.kind === 'thicket') return this.data.phase2.sedgeCarry;
+    if (node.richNode) return this.data.phase3b.richYield;
     return this.data.resources.carry;
   }
 
@@ -4166,6 +4655,588 @@ export class World {
   private postFeed(text: string, id: string): void {
     this.feed.push({ text, id });
     if (this.feed.length > 12) this.feed.shift();
+  }
+
+  /** Digging, sinking, spikes, camps, pearls, and research. Runs after movement. */
+  private stepLive(): void {
+    const rules = this.data.phase3b;
+    const hz = this.data.sim.tickHz;
+    for (const trench of this.entities) {
+      if (trench.dead || trench.kind !== 'trench') continue;
+      if (trench.trenchState === 'digging' || trench.trenchState === 'redig') {
+        trench.trenchLeft -= 1;
+        if (trench.trenchLeft <= 0) {
+          trench.trenchFill = 0;
+          trench.trenchState = trench.trenchSpikes ? 'spiked' : 'empty';
+          this.paintTrench(trench);
+          this.sound('env.trench.dig', trench.x, trench.y);
+        }
+        continue;
+      }
+      if (trench.trenchState === 'spiking') {
+        trench.trenchLeft -= 1;
+        if (trench.trenchLeft <= 0) {
+          trench.trenchState = 'spiked';
+          trench.trenchSpikes = true;
+          this.paintTrench(trench);
+          this.sound('env.trench.spike', trench.x, trench.y);
+        }
+        continue;
+      }
+      const open = trench.trenchState === 'empty' || trench.trenchState === 'filling' || trench.trenchState === 'spikedFill';
+      if (open) this.sinkInto(trench);
+      if (trench.trenchState === 'spiked') this.spikeDamage(trench);
+      const burn = this.pitchOn(trench);
+      if (burn > 0 && trench.trenchFill > 0 && trench.trenchState !== 'packed') {
+        trench.trenchFill = Math.max(0, trench.trenchFill - burn / hz);
+        if (trench.trenchFill <= 0 && trench.trenchState === 'filling') trench.trenchState = 'empty';
+        if (trench.trenchFill <= 0 && trench.trenchState === 'spikedFill') trench.trenchState = 'spiked';
+        this.paintTrench(trench);
+      }
+    }
+    for (const unit of this.entities) {
+      if (unit.shredUntil > 0 && this.tickCount >= unit.shredUntil) {
+        unit.armor = unit.baseArmor;
+        unit.shredUntil = 0;
+      }
+    }
+    for (const camp of this.entities) {
+      if (camp.dead || camp.kind !== 'granuloma') continue;
+      if (!camp.cracked && camp.campRing === 3 && !this.regenBlocked(camp)) {
+        camp.hp = Math.min(camp.maxHp, camp.hp + rules.camps.r3.regenPerSecond / hz);
+      }
+      if (!camp.cracked && camp.hp < camp.maxHp) this.alertCamp(camp);
+      if (!camp.cracked && camp.hp <= 0) this.crackCamp(camp);
+    }
+    this.bankPearls();
+    if (this.research && this.research.left > 0) {
+      this.research.left -= 1;
+      if (this.research.left <= 0) this.finishResearch();
+    }
+  }
+
+  private paintTrench(trench: Entity): void {
+    const at = idx(trench.tileX, trench.tileY, this.width);
+    const friend = this.data.phase3b.trench.friendCost;
+    const packed = trench.trenchState === 'packed';
+    const spiked = trench.trenchState === 'spiked';
+    this.moveCost[at] = friend;
+    this.enemyCost[at] = packed ? this.data.phase3b.trench.packedCost : spiked ? this.data.phase3b.trench.enemyCostSpiked : this.data.phase3b.trench.enemyCostEmpty;
+    this.plugCost[at] = packed ? this.data.phase3b.trench.packedCost : this.data.phase3b.trench.plugCost;
+    this.gridVersion++;
+  }
+
+  private sinkInto(trench: Entity): void {
+    for (const unit of this.entities) {
+      if (unit.dead || unit.team !== 'bug' || unit.structure) continue;
+      if (Math.floor(unit.x) !== trench.tileX || Math.floor(unit.y) !== trench.tileY) continue;
+      const mass = unit.mass || this.data.phase3b.mass[unit.kind as keyof typeof this.data.phase3b.mass] || 1;
+      this.pourMass(trench, mass);
+      this.sink(unit);
+      this.sound('env.trench.sink', trench.x, trench.y);
+      return;
+    }
+  }
+
+  private pourMass(trench: Entity, mass: number): void {
+    let left = mass;
+    const line = this.entities.filter((entity) => entity.kind === 'trench' && entity.trenchLine === trench.trenchLine && entity.trenchState !== 'packed' && entity.trenchState !== 'digging' && entity.trenchState !== 'spiking');
+    line.sort((a, b) => Math.hypot(a.x - trench.x, a.y - trench.y) - Math.hypot(b.x - trench.x, b.y - trench.y));
+    for (const segment of line) {
+      if (left <= 0) break;
+      const room = segment.trenchCap - segment.trenchFill;
+      const take = Math.min(room, left);
+      segment.trenchFill += take;
+      left -= take;
+      if (segment.trenchState === 'empty') segment.trenchState = 'filling';
+      if (segment.trenchState === 'spiked') segment.trenchState = 'spikedFill';
+      if (segment.trenchFill >= segment.trenchCap - 0.001) {
+        segment.trenchFill = segment.trenchCap;
+        segment.trenchState = 'packed';
+        this.sound('env.trench.packed', segment.x, segment.y);
+      }
+      this.paintTrench(segment);
+    }
+  }
+
+  private spikeDamage(trench: Entity): void {
+    if (this.tickCount % this.data.phase3b.trench.spikeEveryTicks !== 0) return;
+    for (const unit of this.entities) {
+      if (unit.dead || unit.team !== 'bug' || unit.structure) continue;
+      if (Math.floor(unit.x) !== trench.tileX || Math.floor(unit.y) !== trench.tileY) continue;
+      unit.hp -= resolveHit({ damage: this.data.phase3b.trench.spikeDamage, weapon: 'spike', bonusLight: 0, bonusStructure: 0 }, unit);
+      if (unit.hp <= 0) this.kill(unit);
+    }
+  }
+
+  private pitchOn(trench: Entity): number {
+    let best = 0;
+    for (const pool of this.pools) {
+      if (pool.ticks <= 0) continue;
+      if (Math.hypot(pool.x - trench.x, pool.y - trench.y) > pool.r) continue;
+      const rate = pool.cauter ? this.data.phase3b.trench.cauterMassPerSecond : this.data.phase3b.trench.pitchMassPerSecond;
+      best = Math.max(best, rate);
+    }
+    return best;
+  }
+
+  private regenBlocked(camp: Entity): boolean {
+    return this.pools.some((pool) => pool.ticks > 0 && pool.cauter && Math.hypot(pool.x - camp.x, pool.y - camp.y) <= pool.r);
+  }
+
+  private alertCamp(camp: Entity): void {
+    const until = this.tickCount + this.secs(this.data.phase3b.camps.alarmSeconds);
+    for (const guard of this.entities) {
+      if (guard.dead || guard.campId !== camp.id) continue;
+      guard.alarmUntil = Math.max(guard.alarmUntil, until);
+    }
+  }
+
+  private crackCamp(camp: Entity): void {
+    camp.cracked = true;
+    camp.hp = 1;
+    camp.ignoreCollision = true;
+    camp.regrowIn = camp.campRing === 1 ? this.data.phase3b.camps.r1.regrowWaves : camp.campRing === 2 ? this.data.phase3b.camps.r2.regrowWaves : this.data.phase3b.camps.r3.regrowWaves;
+    const spec = camp.campRing === 1 ? this.data.phase3b.camps.r1 : camp.campRing === 2 ? this.data.phase3b.camps.r2 : this.data.phase3b.camps.r3;
+    this.sinter += 'rewardS' in spec ? spec.rewardS : 0;
+    if ('rewardN' in spec) this.naphtha += spec.rewardN;
+    if (camp.campRing === 1 && this.rng() < this.data.phase3b.camps.r1.pearlChance) this.dropPearl(camp, 'common');
+    if (camp.campRing === 2) this.dropPearl(camp, 'common');
+    if (camp.campRing === 3) {
+      this.dropPearl(camp, 'mother');
+      this.dropPearl(camp, 'common');
+      this.dropPearl(camp, 'common');
+    }
+    const add = camp.campRing === 2 ? this.data.phase3b.inflammation.r2 : camp.campRing === 3 ? this.data.phase3b.inflammation.r3 : 0;
+    const waves = camp.campRing === 2 ? this.data.phase3b.inflammation.r2Waves : camp.campRing === 3 ? this.data.phase3b.inflammation.r3Waves : 0;
+    this.inflammation = Math.min(this.data.phase3b.inflammation.cap, this.inflammation + add);
+    this.inflamWaves = Math.max(this.inflamWaves, waves);
+    this.grid[idx(camp.tileX, camp.tileY, this.width)] = 0;
+    this.postFeed(camp.campRing === 3 ? '* Granuloma cracked: mother-pearl freed' : '* Granuloma cracked: Pearls freed', 'ui.confirm');
+  }
+
+  private dropPearl(camp: Entity, kind: 'common' | 'mother'): void {
+    const pearl = this.makeEntity('pearl', 'neutral', camp.x, camp.y);
+    pearl.pearlKind = kind;
+    pearl.pearlHome = camp.id;
+    pearl.radius = this.data.phase3b.pearls.clickRadius;
+    pearl.sprite = kind === 'mother' ? 'pearl_mother' : 'pearl_common';
+    pearl.name = kind === 'mother' ? 'Mother-pearl' : 'Pearl';
+    pearl.ignoreCollision = true;
+    pearl.attacks = false;
+    pearl.hp = 1;
+    pearl.maxHp = 1;
+    this.entities.push(pearl);
+    this.index.set(pearl.id, pearl);
+    this.pearlGround++;
+  }
+
+  private bankPearls(): void {
+    const reach = this.data.phase3b.pearls.bankTiles;
+    for (const pearl of this.entities) {
+      if (pearl.dead || pearl.kind !== 'pearl' || pearl.carrying) continue;
+      if (pearl.pearlLeft > 0) {
+        pearl.pearlLeft -= 1;
+        if (pearl.pearlLeft <= 0) {
+          pearl.dead = true;
+          this.pearlGround = Math.max(0, this.pearlGround - 1);
+          this.pearlReturned++;
+        }
+      }
+      if (pearl.pearlKind !== 'common') continue;
+      for (const unit of this.entities) {
+        if (unit.dead || unit.team !== 'player' || unit.structure) continue;
+        if (Math.hypot(unit.x - pearl.x, unit.y - pearl.y) > reach) continue;
+        pearl.dead = true;
+        this.pearlGround = Math.max(0, this.pearlGround - 1);
+        this.pearls++;
+        this.pearlBanked++;
+        this.postFeed('+1', 'ui.confirm');
+        break;
+      }
+    }
+  }
+
+  private finishResearch(): void {
+    const job = this.research;
+    if (!job) return;
+    if (job.id.startsWith('drill-')) {
+      this.drillLevel = Number(job.id.slice(6));
+      this.applyDrills();
+    } else {
+      this.learned.add(job.id);
+      this.applySchema(job.id);
+    }
+    this.research = null;
+    this.postFeed('. Research complete', 'ui.confirm');
+  }
+
+  private sink(unit: Entity): void {
+    if (unit.dead) return;
+    unit.dead = true;
+    unit.hp = 0;
+    unit.deathTick = this.tickCount;
+    unit.anim = 'idle';
+    unit.hasGoal = false;
+    unit.ignoreCollision = true;
+    if (unit.campId === 0) this.waveSunk++;
+    this.sunk++;
+  }
+
+  private tooClose(tileX: number, tileY: number): boolean {
+    const limit = this.data.phase3b.noBuildTiles;
+    for (const site of this.entities) {
+      if (site.dead && site.kind !== 'granuloma') continue;
+      if (site.kind !== 'granuloma' && site.kind !== 'welt') continue;
+      if (Math.hypot(tileX + 0.5 - site.x, tileY + 0.5 - site.y) < limit) return true;
+    }
+    return false;
+  }
+
+  private bossWeltSpots(): { x: number; y: number }[] {
+    const names = ['W1', 'W2', 'W3', 'W4', 'W5', 'W6'];
+    return this.welts.filter((_, index) => this.bossWeltIds.includes(names[index]));
+  }
+
+  /** A barrier on the route, then any structure, then a unit. Never a trench. */
+  private etcherTarget(u: Entity): Entity | null {
+    let barrier: Entity | null = null;
+    let structure: Entity | null = null;
+    let unit: Entity | null = null;
+    let barrierD = u.range;
+    let structureD = u.range;
+    let unitD = u.range;
+    for (const other of this.entities) {
+      if (other.dead || other.team !== 'player' || other.kind === 'trench') continue;
+      const dist = Math.hypot(other.x - u.x, other.y - u.y);
+      const wall = other.kind === 'wattle' || other.kind === 'ashlar' || other.kind === 'gate';
+      if (wall && dist <= barrierD) {
+        barrierD = dist;
+        barrier = other;
+      } else if (other.structure && dist <= structureD) {
+        structureD = dist;
+        structure = other;
+      } else if (!other.structure && dist <= unitD) {
+        unitD = dist;
+        unit = other;
+      }
+    }
+    const pick = barrier ?? structure ?? unit;
+    if (pick) u.targetId = pick.id;
+    return pick;
+  }
+
+  /** Walk into the nearest unfilled trench within 15 tiles. Otherwise block the choke. */
+  private seekTrench(u: Entity): void {
+    let best: Entity | null = null;
+    let bestD = this.data.phase3b.plug.seekTiles;
+    for (const trench of this.entities) {
+      if (trench.dead || trench.kind !== 'trench') continue;
+      if (trench.trenchState === 'packed' || trench.trenchState === 'digging' || trench.trenchState === 'spiking') continue;
+      const dist = Math.hypot(trench.x - u.x, trench.y - u.y);
+      if (dist < bestD) {
+        bestD = dist;
+        best = trench;
+      }
+    }
+    if (!best) {
+      if (this.stake) this.setGoal(u, this.stake.x, this.stake.y);
+      return;
+    }
+    this.setGoal(u, best.x, best.y);
+  }
+
+  private refaceAshlar(wall: Entity): void {
+    const spec = this.data.phase3b.ashlar;
+    if (this.sinter < spec.costS || this.hardpan < spec.costH) {
+      this.say(this.hardpan < spec.costH ? 'Not enough Hardpan' : this.data.strings.notEnoughSinter);
+      return;
+    }
+    this.sinter -= spec.costS;
+    this.hardpan -= spec.costH;
+    wall.costS += spec.costS;
+    wall.costH += spec.costH;
+    wall.constructLeft = this.secs(spec.refaceSeconds);
+    wall.constructTotal = wall.constructLeft;
+    wall.maxHp = spec.hp;
+    wall.hp = spec.hp;
+    wall.armor = spec.armor;
+    wall.baseArmor = spec.armor;
+    if (wall.kind === 'gate') wall.sprite = 'gate_ashlar_u';
+    else {
+      wall.kind = 'ashlar';
+      wall.name = 'Ashlar';
+      wall.sprite = 'ashlar';
+    }
+    this.sound('env.ashlar.place', wall.x, wall.y);
+  }
+
+  private growWall(wall: Entity, scale: number): void {
+    const fraction = wall.maxHp > 0 ? wall.hp / wall.maxHp : 1;
+    wall.maxHp *= scale;
+    wall.hp = wall.maxHp * fraction;
+  }
+
+  private applyDrills(): void {
+    const bonus = this.data.phase3b.research.armorBonus * this.drillLevel;
+    for (const unit of this.entities) {
+      if (unit.dead) continue;
+      if (unit.kind === 'rigger' || unit.kind === 'gaff' || unit.kind === 'carbine' || unit.kind === 'sighter' || unit.kind === 'mortar') {
+        unit.baseArmor = (this.data.units[unit.kind]?.armor ?? unit.baseArmor) + bonus;
+        if (!unit.braced) unit.armor = unit.baseArmor;
+      }
+    }
+  }
+
+  private applySchema(id: string): void {
+    if (id === 'buttress') {
+      for (const wall of this.entities) if (!wall.dead && wall.kind === 'ashlar') this.growWall(wall, this.data.phase3b.ashlar.buttressHp);
+    }
+    if (id === 'withy') {
+      for (const wall of this.entities) {
+        if (wall.dead) continue;
+        if (wall.kind === 'wattle' || (wall.kind === 'gate' && wall.sprite.startsWith('gate') && !wall.sprite.includes('ashlar'))) this.growWall(wall, 1.5);
+      }
+    }
+  }
+
+  private beginT2(sconce: Entity | undefined, path: string): void {
+    const spec = this.data.phase3b.t2;
+    if (!sconce || sconce.dead || sconce.kind !== 'sconce' || !sconce.operational || sconce.upgradeTo) {
+      this.sound('ui.error', sconce?.x ?? 0, sconce?.y ?? 0);
+      return;
+    }
+    const from = path === 'chain' ? 'hail' : path === 'transit' ? 'lens' : 'pitch';
+    if (sconce.pathName !== from) return;
+    if (!this.learned.has(path)) {
+      this.notice = `Requires ${path[0].toUpperCase()}${path.slice(1)} Schema`;
+      return;
+    }
+    const costN = spec.costN[path as keyof typeof spec.costN];
+    if (this.sinter < spec.costS) {
+      this.say(this.data.strings.notEnoughSinter);
+      return;
+    }
+    if (this.naphtha < costN) {
+      this.say(this.data.strings.notEnoughNaphtha);
+      return;
+    }
+    if (this.pearls < spec.pearls) {
+      this.notice = 'Not enough Pearls';
+      return;
+    }
+    this.sinter -= spec.costS;
+    this.naphtha -= costN;
+    this.pearls -= spec.pearls;
+    this.pearlSpent += spec.pearls;
+    sconce.upgradeTo = path;
+    sconce.upgradeLeft = this.secs(spec.seconds);
+    sconce.costS += spec.costS;
+    sconce.costN += costN;
+  }
+
+  private finishT2(sconce: Entity): void {
+    const path = sconce.upgradeTo;
+    const spec = this.data.phase3b.t2;
+    sconce.pathName = path;
+    sconce.upgradeTo = '';
+    if (path === 'chain') {
+      sconce.maxHp = spec.chain.hp;
+      sconce.hp = spec.chain.hp;
+      sconce.damage = spec.chain.damage;
+      sconce.bonusLight = spec.chain.bonusLight;
+      sconce.range = spec.chain.range;
+      sconce.name = 'Chain Sconce';
+    } else if (path === 'transit') {
+      sconce.maxHp = spec.transit.hp;
+      sconce.hp = spec.transit.hp;
+      sconce.damage = spec.transit.dpsStart;
+      sconce.beamTo = spec.transit.dpsEnd;
+      sconce.beamTicks = spec.transit.rampTicks;
+      sconce.range = spec.transit.range;
+      sconce.weapon = 'beam';
+      sconce.name = 'Transit Sconce';
+    } else if (path === 'cauter') {
+      sconce.maxHp = spec.cauter.hp;
+      sconce.hp = spec.cauter.hp;
+      sconce.damage = spec.cauter.damage;
+      sconce.poolRadius = spec.cauter.poolRadius;
+      sconce.poolDps = spec.cauter.poolDps;
+      sconce.poolTicks = this.secs(spec.cauter.poolSeconds);
+      sconce.poolSlow = spec.cauter.slow;
+      sconce.naphthaPerShot = spec.cauter.naphtha;
+      sconce.range = spec.cauter.range;
+      sconce.weapon = 'fire';
+      sconce.name = 'Cauter Sconce';
+    }
+  }
+
+  /** Cracked camps count down between waves, and pause while Charter is within 12 tiles. */
+  private tickCamps(): void {
+    const limit = this.data.phase3b.camps.pauseTiles;
+    for (const camp of this.entities) {
+      if (camp.kind !== 'granuloma' || !camp.cracked || camp.regrowIn <= 0) continue;
+      const near = this.entities.some((entity) => !entity.dead && entity.team === 'player' && Math.hypot(entity.x - camp.x, entity.y - camp.y) < limit);
+      if (near) continue;
+      camp.regrowIn -= 1;
+      if (camp.regrowIn > 0) continue;
+      camp.cracked = false;
+      camp.hp = camp.maxHp;
+      camp.dead = false;
+      for (const pearl of this.entities) {
+        if (pearl.kind === 'pearl' && pearl.pearlHome === camp.id && !pearl.dead && !pearl.carrying) {
+          pearl.dead = true;
+          this.pearlGround = Math.max(0, this.pearlGround - 1);
+          this.pearlReturned++;
+        }
+      }
+    }
+  }
+
+  private spillPearl(unit: Entity): void {
+    unit.carrying = '';
+    const pearl = this.makeEntity('pearl', 'neutral', unit.x, unit.y);
+    pearl.pearlKind = 'mother';
+    pearl.pearlLeft = this.secs(this.data.phase3b.pearls.returnSeconds);
+    pearl.sprite = 'pearl_mother';
+    pearl.name = 'Mother-pearl';
+    pearl.ignoreCollision = true;
+    pearl.attacks = false;
+    pearl.hp = 1;
+    pearl.maxHp = 1;
+    this.entities.push(pearl);
+    this.index.set(pearl.id, pearl);
+    this.pearlCarried = Math.max(0, this.pearlCarried - 1);
+    this.pearlGround++;
+    this.postFeed('! Mother-pearl dropped', 'ui.error');
+  }
+
+  /** Pick up a mother-pearl. Commons bank themselves. */
+  pickupPearl(unitId: number): string {
+    const unit = this.index.get(unitId);
+    if (!unit || unit.dead) return '';
+    if (unit.kind !== 'rigger' && unit.kind !== 'gaff' && unit.kind !== 'carbine') return 'Only Riggers, Gaffs and Carbines can carry';
+    if (unit.cargo > 0) return 'Return cargo first';
+    let pearl: Entity | null = null;
+    for (const item of this.entities) {
+      if (item.dead || item.kind !== 'pearl' || item.pearlKind !== 'mother' || item.carrying) continue;
+      if (Math.hypot(item.x - unit.x, item.y - unit.y) <= this.data.phase3b.pearls.bankTiles) pearl = item;
+    }
+    if (!pearl) return '';
+    pearl.carrying = String(unit.id);
+    pearl.pearlLeft = 0;
+    unit.carrying = 'mother';
+    unit.attacks = false;
+    this.pearlGround = Math.max(0, this.pearlGround - 1);
+    this.pearlCarried++;
+    this.postFeed('* Carry the mother-pearl to the Stake or Ledger', 'ui.confirm');
+    return '';
+  }
+
+  dropCarried(unitId: number): void {
+    const unit = this.index.get(unitId);
+    if (!unit || unit.carrying !== 'mother') return;
+    for (const pearl of this.entities) {
+      if (pearl.kind === 'pearl' && pearl.carrying === String(unit.id)) pearl.dead = true;
+    }
+    this.spillPearl(unit);
+  }
+
+  deliverPearl(unitId: number, buildingId: number): void {
+    const unit = this.index.get(unitId);
+    const building = this.index.get(buildingId);
+    if (!unit || unit.carrying !== 'mother' || !building) return;
+    if (building.kind !== 'stake' && building.kind !== 'ledger') return;
+    if (Math.hypot(unit.x - building.x, unit.y - building.y) > 1.5) return;
+    for (const pearl of this.entities) {
+      if (pearl.kind === 'pearl' && pearl.carrying === String(unit.id)) pearl.dead = true;
+    }
+    unit.carrying = '';
+    unit.attacks = unit.kind !== 'rigger' ? true : unit.attacks;
+    this.pearlCarried = Math.max(0, this.pearlCarried - 1);
+    this.mothers++;
+    this.pearlBanked++;
+    this.postFeed('+1 mother-pearl banked', 'ui.confirm');
+  }
+
+  redigTrench(id: number): void {
+    const trench = this.index.get(id);
+    if (!trench || trench.kind !== 'trench') return;
+    if (trench.trenchState !== 'packed') {
+      this.notice = 'Packed only';
+      this.sound('ui.error', trench.x, trench.y);
+      return;
+    }
+    for (const enemy of this.entities) {
+      if (enemy.dead || enemy.team !== 'bug' || enemy.structure) continue;
+      if (Math.hypot(enemy.x - trench.x, enemy.y - trench.y) <= this.data.phase3b.trench.enemyNearTiles) {
+        this.notice = 'Enemy within 10 tiles';
+        this.sound('ui.error', trench.x, trench.y);
+        return;
+      }
+    }
+    const spec = trench.trenchTier === 'deep' ? this.data.phase3b.trench.deep : this.data.phase3b.trench.shallow;
+    if (this.sinter < spec.redigCostS) {
+      this.say(this.data.strings.notEnoughSinter);
+      return;
+    }
+    this.sinter -= spec.redigCostS;
+    trench.trenchState = 'redig';
+    trench.trenchLeft = this.secs(spec.redigSeconds);
+  }
+
+  spikeTrench(id: number): void {
+    const trench = this.index.get(id);
+    if (!trench || trench.kind !== 'trench') return;
+    if (trench.trenchState !== 'empty') {
+      this.notice = 'Empty dug Trench only';
+      this.sound('ui.error', trench.x, trench.y);
+      return;
+    }
+    const spec = trench.trenchTier === 'deep' ? this.data.phase3b.trench.deep : this.data.phase3b.trench.shallow;
+    if (this.sinter < spec.spikeCostS) {
+      this.say(this.data.strings.notEnoughSinter);
+      return;
+    }
+    this.sinter -= spec.spikeCostS;
+    trench.trenchState = 'spiking';
+    trench.trenchLeft = this.secs(spec.spikeSeconds);
+  }
+
+  /** Pull one non-massive enemy up to 5 tiles. Walls and fog still block the line. */
+  hookEnemy(id: number): void {
+    const gaff = this.index.get(id);
+    if (!gaff || gaff.dead || gaff.kind !== 'gaff' || !this.learned.has('hook')) {
+      this.notice = 'Requires Hook';
+      return;
+    }
+    let best: Entity | null = null;
+    let bestD = this.data.phase3b.abilities.hookRange;
+    for (const enemy of this.entities) {
+      if (enemy.dead || enemy.team !== 'bug' || enemy.structure || enemy.radius > 0.5) continue;
+      const dist = Math.hypot(enemy.x - gaff.x, enemy.y - gaff.y);
+      if (dist < bestD) {
+        bestD = dist;
+        best = enemy;
+      }
+    }
+    if (!best) return;
+    const dx = gaff.x - best.x;
+    const dy = gaff.y - best.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const step = Math.min(len, this.data.phase3b.abilities.hookRange);
+    best.x += (dx / len) * step;
+    best.y += (dy / len) * step;
+  }
+
+  starShell(id: number): void {
+    const mortar = this.index.get(id);
+    if (!mortar || mortar.dead || !this.learned.has('starshell')) {
+      this.notice = 'Requires Star Shell';
+      return;
+    }
+    const spec = this.data.phase3b.abilities;
+    this.flares.push({ x: mortar.x, y: mortar.y, radius: spec.starRadius, until: this.tickCount + this.secs(spec.starSeconds) });
   }
 
   /** Stamp one tile as an unfilled trench so enemies pay more to cross it. */

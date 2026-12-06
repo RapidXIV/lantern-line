@@ -266,6 +266,25 @@
       "trains": [
         { "unit": "mortar", "cost": 125, "costN": 75, "time": 672, "command": "train-mortar" }
       ]
+    },
+    "ashlar": {
+      "name": "Ashlar",
+      "costS": 10,
+      "costD": 0,
+      "costN": 0,
+      "costH": 15,
+      "time": 403,
+      "hp": 700,
+      "armor": 3,
+      "armorType": "Structure",
+      "sight": 0,
+      "radius": 0.5,
+      "footprint": [1, 1],
+      "supplyProvided": 0,
+      "requires": "yard",
+      "sprite": "ashlar",
+      "mark": "A",
+      "blocks": true
     }
   }
 }

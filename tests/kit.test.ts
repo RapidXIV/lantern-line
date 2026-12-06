@@ -20,7 +20,7 @@ function place(world: World, kind: string, x: number, y: number, path = ''): Ent
 }
 
 function fight(seed: number, kit: 'a' | 'mid' | 'small'): { hold: boolean; ticks: number; stuck: number; bugs: number; stakeHp: number; contact: number } {
-  const world = new World(data, { seed, enableSpawner: false });
+  const world = new World(data, { seed, enableSpawner: false, map: '3a' });
   world.sinter = 20000;
   world.naphtha = 5000;
   place(world, 'yard', 70, 70);
