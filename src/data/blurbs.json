@@ -1,0 +1,18 @@
+{
+  "rigger": "Worker. Gathers Sinter and Sedge, builds, and repairs.",
+  "gaff": "Melee fighter. Cleaves nearby enemies and can strike over a 1-tile Wattle. Brace (B) roots it for extra armor.",
+  "carbine": "Ranged rifle. Best at kiting melee: shoot, step back, shoot.",
+  "billet": "Adds 8 supply.",
+  "yard": "Trains Gaffs. Unlocks Sconces and the Range.",
+  "range": "Trains Carbines.",
+  "sconce": "Defensive turret. Pick one permanent path: Hail, Lens or Pitch.",
+  "hail": "Rapid fire. Shreds light swarms like Burrs and Quills.",
+  "lens": "Beam that ramps up and ignores armor. Best against Scutes.",
+  "pitch": "Lobs burning pools that slow and damage groups. Costs 1 Naphtha per shot.",
+  "wattle": "Cheap wall. Drag to place a line.",
+  "gate": "Turns a straight Wattle segment into a gate your units can pass. Lock (G) to seal it.",
+  "flare": "Reveals an area for a few seconds, including high ground.",
+  "build": "Open the list of buildings a Rigger can place.",
+  "gather": "Send Riggers to gather. Right-click a Sinter seam or a Sedge thicket.",
+  "repair": "Send Riggers to repair a damaged building."
+}

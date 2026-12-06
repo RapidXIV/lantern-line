@@ -1,0 +1,35 @@
+{
+  "note": "Phase 2 numbers. Stutter-step wind-up is a draft until specialists/phase2_balance_draft.md adds a section. Do not add more timing rows here.",
+  "windupSeconds": 0.13,
+  "lampRadius": 8,
+  "gateOpenTiles": 8,
+  "sedgeStart": 60,
+  "naphthaStart": 600,
+  "sedgeAmount": 300,
+  "sedgeRegrowPerMinute": 20,
+  "sedgeMineTicks": 162,
+  "sedgeCarry": 5,
+  "flare": {
+    "charges": 2,
+    "durationSeconds": 8,
+    "radius": 5,
+    "rechargeSeconds": 90,
+    "range": 14
+  },
+  "repair": {
+    "stake": { "sinter": 100, "sedge": 0, "seconds": 60 },
+    "wattle": { "sinter": 0, "sedge": 4, "seconds": 6 },
+    "gate": { "sinter": 6, "sedge": 4, "seconds": 8 },
+    "sconce": { "sinter": 25, "sedge": 0, "seconds": 25 }
+  },
+  "waves": {
+    "firstCalmSeconds": 180,
+    "calmSeconds": 60,
+    "maxWaveSeconds": 120,
+    "pulseGapSeconds": 5,
+    "pulses": 4,
+    "packTelegraphSeconds": 12,
+    "callEarlySinterPerSecond": 2,
+    "threat": { "burr": 1, "quill": 2, "scute": 4 }
+  }
+}

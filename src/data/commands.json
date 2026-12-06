@@ -1,0 +1,607 @@
+{
+  "defaultScheme": "mnemonic",
+  "gridSlots": [
+    "KeyQ", "KeyW", "KeyE", "KeyR", "KeyT",
+    "KeyA", "KeyS", "KeyD", "KeyF", "KeyG",
+    "KeyZ", "KeyX", "KeyC", "KeyV", "Escape"
+  ],
+  "browserReserved": [
+    { "match": "code", "key": "KeyW", "ctrl": true },
+    { "match": "code", "key": "KeyT", "ctrl": true },
+    { "match": "code", "key": "KeyN", "ctrl": true },
+    { "match": "code", "key": "KeyR", "ctrl": true }
+  ],
+  "alwaysPrevent": [
+    "Space", "Tab", "Backspace",
+    "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10"
+  ],
+  "cards": {
+    "rigger": ["move", "stop", "hold", "attack", "gather", "return", "build", "repair"],
+    "build": ["build-billet", "build-yard", "build-range", "build-sconce", "build-wattle", "back"],
+    "carbine": ["move", "stop", "hold", "attack", "patrol"],
+    "gaff": ["move", "stop", "hold", "attack", "patrol", "brace"],
+    "stake": ["train-rigger", "flare", "rally", "cancel"],
+    "yard": ["train-gaff", "cancel"],
+    "range": ["train-carbine", "cancel"],
+    "sconce": ["upgrade-hail", "upgrade-lens", "upgrade-pitch", "cancel"],
+    "wattle": ["build-gate", "cancel"],
+    "gate": ["lock-gate", "cancel"],
+    "billet": ["cancel"]
+  },
+  "commands": [
+    {
+      "id": "move",
+      "label": "Move",
+      "description": "Walk to a point. Press, then left-click.",
+      "slot": 1,
+      "defaults": {
+        "mnemonic": [{ "match": "char", "key": "m" }],
+        "grid": [{ "match": "code", "key": "KeyQ" }]
+      }
+    },
+    {
+      "id": "stop",
+      "label": "Stop",
+      "description": "Clear the order queue and stand.",
+      "slot": 2,
+      "defaults": {
+        "mnemonic": [{ "match": "char", "key": "s" }],
+        "grid": [{ "match": "code", "key": "KeyW" }]
+      }
+    },
+    {
+      "id": "hold",
+      "label": "Hold",
+      "description": "Hold position. Cannot be pushed. Still fires.",
+      "slot": 3,
+      "defaults": {
+        "mnemonic": [{ "match": "char", "key": "h" }],
+        "grid": [{ "match": "code", "key": "KeyE" }]
+      }
+    },
+    {
+      "id": "attack",
+      "label": "Attack",
+      "description": "Attack-move. Press, then left-click a point.",
+      "slot": 4,
+      "defaults": {
+        "mnemonic": [{ "match": "char", "key": "a" }],
+        "grid": [{ "match": "code", "key": "KeyR" }]
+      }
+    },
+    {
+      "id": "gather",
+      "label": "Gather",
+      "description": "Gather Sinter or Sedge. Press, then left-click a node. Right-click works too.",
+      "slot": 5,
+      "defaults": {
+        "mnemonic": [{ "match": "char", "key": "g" }],
+        "grid": [{ "match": "code", "key": "KeyT" }]
+      }
+    },
+    {
+      "id": "return",
+      "label": "Return",
+      "description": "Carry Sinter or Sedge back to the Stake.",
+      "slot": 6,
+      "defaults": {
+        "mnemonic": [{ "match": "char", "key": "c" }],
+        "grid": [{ "match": "code", "key": "KeyA" }]
+      }
+    },
+    {
+      "id": "patrol",
+      "label": "Patrol",
+      "description": "Walk to a point and back, engaging enemies.",
+      "slot": 5,
+      "defaults": {
+        "mnemonic": [{ "match": "char", "key": "p" }],
+        "grid": [{ "match": "code", "key": "KeyT" }]
+      }
+    },
+    {
+      "id": "train-rigger",
+      "label": "Rigger",
+      "description": "Train a Rigger at the Stake.",
+      "slot": 1,
+      "defaults": {
+        "mnemonic": [{ "match": "char", "key": "r" }],
+        "grid": [{ "match": "code", "key": "KeyQ" }]
+      }
+    },
+    {
+      "id": "train-carbine",
+      "label": "Carbine",
+      "description": "Train a Carbine at the Stake.",
+      "slot": 2,
+      "defaults": {
+        "mnemonic": [{ "match": "char", "key": "c" }],
+        "grid": [{ "match": "code", "key": "KeyW" }]
+      }
+    },
+    {
+      "id": "rally",
+      "label": "Rally",
+      "description": "Set the rally point. Press, then left-click.",
+      "slot": 3,
+      "defaults": {
+        "mnemonic": [{ "match": "char", "key": "y" }],
+        "grid": [{ "match": "code", "key": "KeyE" }]
+      }
+    },
+    {
+      "id": "cancel",
+      "label": "Cancel",
+      "description": "Cancel the last queued item for a full refund.",
+      "slot": 15,
+      "defaults": {
+        "mnemonic": [{ "match": "code", "key": "Escape" }],
+        "grid": [{ "match": "code", "key": "Escape" }]
+      }
+    },
+    {
+      "id": "camera-up",
+      "label": "Camera up",
+      "description": "Scroll the camera up.",
+      "global": true,
+      "defaults": {
+        "mnemonic": [{ "match": "code", "key": "ArrowUp" }],
+        "grid": [{ "match": "code", "key": "ArrowUp" }]
+      }
+    },
+    {
+      "id": "camera-down",
+      "label": "Camera down",
+      "description": "Scroll the camera down.",
+      "global": true,
+      "defaults": {
+        "mnemonic": [{ "match": "code", "key": "ArrowDown" }],
+        "grid": [{ "match": "code", "key": "ArrowDown" }]
+      }
+    },
+    {
+      "id": "camera-left",
+      "label": "Camera left",
+      "description": "Scroll the camera left.",
+      "global": true,
+      "defaults": {
+        "mnemonic": [{ "match": "code", "key": "ArrowLeft" }],
+        "grid": [{ "match": "code", "key": "ArrowLeft" }]
+      }
+    },
+    {
+      "id": "camera-right",
+      "label": "Camera right",
+      "description": "Scroll the camera right.",
+      "global": true,
+      "defaults": {
+        "mnemonic": [{ "match": "code", "key": "ArrowRight" }],
+        "grid": [{ "match": "code", "key": "ArrowRight" }]
+      }
+    },
+    {
+      "id": "zoom-in",
+      "label": "Zoom in",
+      "description": "Zoom in one integer step.",
+      "global": true,
+      "defaults": {
+        "mnemonic": [
+          { "match": "code", "key": "Equal" },
+          { "match": "code", "key": "PageUp" },
+          { "match": "code", "key": "NumpadAdd" }
+        ],
+        "grid": [
+          { "match": "code", "key": "Equal" },
+          { "match": "code", "key": "PageUp" },
+          { "match": "code", "key": "NumpadAdd" }
+        ]
+      }
+    },
+    {
+      "id": "zoom-out",
+      "label": "Zoom out",
+      "description": "Zoom out one integer step.",
+      "global": true,
+      "defaults": {
+        "mnemonic": [
+          { "match": "code", "key": "Minus" },
+          { "match": "code", "key": "PageDown" },
+          { "match": "code", "key": "NumpadSubtract" }
+        ],
+        "grid": [
+          { "match": "code", "key": "Minus" },
+          { "match": "code", "key": "PageDown" },
+          { "match": "code", "key": "NumpadSubtract" }
+        ]
+      }
+    },
+    {
+      "id": "zoom-reset",
+      "label": "Reset zoom",
+      "description": "Return to the default zoom.",
+      "global": true,
+      "defaults": {
+        "mnemonic": [{ "match": "code", "key": "Home" }],
+        "grid": [{ "match": "code", "key": "Home" }]
+      }
+    },
+    {
+      "id": "center-stake",
+      "label": "Centre on Stake",
+      "description": "Centre the camera on the Stake.",
+      "global": true,
+      "defaults": {
+        "mnemonic": [{ "match": "code", "key": "Backspace" }],
+        "grid": [{ "match": "code", "key": "Backspace" }]
+      }
+    },
+    {
+      "id": "center-selection",
+      "label": "Centre on selection",
+      "description": "Centre the camera on the current selection.",
+      "global": true,
+      "defaults": {
+        "mnemonic": [{ "match": "code", "key": "Period" }],
+        "grid": [{ "match": "code", "key": "Period" }]
+      }
+    },
+    {
+      "id": "jump-alert",
+      "label": "Jump to alert",
+      "description": "Centre the camera on the last alert.",
+      "global": true,
+      "defaults": {
+        "mnemonic": [{ "match": "code", "key": "Space" }],
+        "grid": [{ "match": "code", "key": "Space" }]
+      }
+    },
+    {
+      "id": "cycle-type",
+      "label": "Cycle type",
+      "description": "Cycle the active type in a mixed selection.",
+      "global": true,
+      "defaults": {
+        "mnemonic": [{ "match": "code", "key": "Tab" }],
+        "grid": [{ "match": "code", "key": "Tab" }]
+      }
+    },
+    {
+      "id": "idle-rigger",
+      "label": "Idle Rigger",
+      "description": "Cycle through idle Riggers.",
+      "global": true,
+      "defaults": {
+        "mnemonic": [{ "match": "code", "key": "F1" }],
+        "grid": [{ "match": "code", "key": "F1" }]
+      }
+    },
+    {
+      "id": "idle-riggers-all",
+      "label": "All idle Riggers",
+      "description": "Select every idle Rigger.",
+      "global": true,
+      "defaults": {
+        "mnemonic": [{ "match": "code", "key": "F1", "shift": true }],
+        "grid": [{ "match": "code", "key": "F1", "shift": true }]
+      }
+    },
+    {
+      "id": "select-carbines",
+      "label": "Select Carbines",
+      "description": "Select every Carbine.",
+      "global": true,
+      "defaults": {
+        "mnemonic": [{ "match": "code", "key": "F2" }],
+        "grid": [{ "match": "code", "key": "F2" }]
+      }
+    },
+    {
+      "id": "camera-recall-5",
+      "label": "Camera spot 5",
+      "description": "Jump to saved camera spot 5.",
+      "global": true,
+      "defaults": {
+        "mnemonic": [{ "match": "code", "key": "F5" }],
+        "grid": [{ "match": "code", "key": "F5" }]
+      }
+    },
+    {
+      "id": "camera-save-5",
+      "label": "Save camera spot 5",
+      "description": "Save the current view to spot 5.",
+      "global": true,
+      "defaults": {
+        "mnemonic": [
+          { "match": "code", "key": "F5", "ctrl": true },
+          { "match": "code", "key": "F5", "alt": true }
+        ],
+        "grid": [
+          { "match": "code", "key": "F5", "ctrl": true },
+          { "match": "code", "key": "F5", "alt": true }
+        ]
+      }
+    },
+    {
+      "id": "camera-recall-6",
+      "label": "Camera spot 6",
+      "description": "Jump to saved camera spot 6.",
+      "global": true,
+      "defaults": {
+        "mnemonic": [{ "match": "code", "key": "F6" }],
+        "grid": [{ "match": "code", "key": "F6" }]
+      }
+    },
+    {
+      "id": "camera-save-6",
+      "label": "Save camera spot 6",
+      "description": "Save the current view to spot 6.",
+      "global": true,
+      "defaults": {
+        "mnemonic": [
+          { "match": "code", "key": "F6", "ctrl": true },
+          { "match": "code", "key": "F6", "alt": true }
+        ],
+        "grid": [
+          { "match": "code", "key": "F6", "ctrl": true },
+          { "match": "code", "key": "F6", "alt": true }
+        ]
+      }
+    },
+    {
+      "id": "camera-recall-7",
+      "label": "Camera spot 7",
+      "description": "Jump to saved camera spot 7.",
+      "global": true,
+      "defaults": {
+        "mnemonic": [{ "match": "code", "key": "F7" }],
+        "grid": [{ "match": "code", "key": "F7" }]
+      }
+    },
+    {
+      "id": "camera-save-7",
+      "label": "Save camera spot 7",
+      "description": "Save the current view to spot 7.",
+      "global": true,
+      "defaults": {
+        "mnemonic": [
+          { "match": "code", "key": "F7", "ctrl": true },
+          { "match": "code", "key": "F7", "alt": true }
+        ],
+        "grid": [
+          { "match": "code", "key": "F7", "ctrl": true },
+          { "match": "code", "key": "F7", "alt": true }
+        ]
+      }
+    },
+    {
+      "id": "camera-recall-8",
+      "label": "Camera spot 8",
+      "description": "Jump to saved camera spot 8.",
+      "global": true,
+      "defaults": {
+        "mnemonic": [{ "match": "code", "key": "F8" }],
+        "grid": [{ "match": "code", "key": "F8" }]
+      }
+    },
+    {
+      "id": "camera-save-8",
+      "label": "Save camera spot 8",
+      "description": "Save the current view to spot 8.",
+      "global": true,
+      "defaults": {
+        "mnemonic": [
+          { "match": "code", "key": "F8", "ctrl": true },
+          { "match": "code", "key": "F8", "alt": true }
+        ],
+        "grid": [
+          { "match": "code", "key": "F8", "ctrl": true },
+          { "match": "code", "key": "F8", "alt": true }
+        ]
+      }
+    },
+    {
+      "id": "menu",
+      "label": "Menu",
+      "description": "Open or close the menu.",
+      "global": true,
+      "defaults": {
+        "mnemonic": [{ "match": "code", "key": "F10" }],
+        "grid": [{ "match": "code", "key": "F10" }]
+      }
+    },
+    {
+      "id": "cheat-sheet",
+      "label": "Key cheat sheet",
+      "description": "Show keys from the live bindings.",
+      "global": true,
+      "defaults": {
+        "mnemonic": [{ "match": "code", "key": "Slash", "shift": true }],
+        "grid": [{ "match": "code", "key": "Slash", "shift": true }]
+      }
+    },
+    {
+      "id": "debug-overlay",
+      "label": "Debug overlay",
+      "description": "Toggle the performance and sound log.",
+      "global": true,
+      "defaults": {
+        "mnemonic": [{ "match": "code", "key": "F9", "shift": true }],
+        "grid": [{ "match": "code", "key": "F9", "shift": true }]
+      }
+    },
+    {
+      "id": "build",
+      "label": "Build",
+      "description": "Open the list of buildings.",
+      "slot": 7,
+      "defaults": {
+        "mnemonic": [{ "match": "char", "key": "b" }],
+        "grid": [{ "match": "code", "key": "KeyS" }]
+      }
+    },
+    {
+      "id": "back",
+      "label": "Back",
+      "description": "Close the building list.",
+      "slot": 15,
+      "defaults": {
+        "mnemonic": [{ "match": "code", "key": "Escape" }],
+        "grid": [{ "match": "code", "key": "Escape" }]
+      }
+    },
+    {
+      "id": "build-billet",
+      "label": "Billet",
+      "description": "Build a Billet. Press, then left-click.",
+      "slot": 7,
+      "defaults": {
+        "mnemonic": [{ "match": "char", "key": "b" }],
+        "grid": [{ "match": "code", "key": "KeyS" }]
+      }
+    },
+    {
+      "id": "build-yard",
+      "label": "Yard",
+      "description": "Build a Yard. Press, then left-click.",
+      "slot": 8,
+      "defaults": {
+        "mnemonic": [{ "match": "char", "key": "y" }],
+        "grid": [{ "match": "code", "key": "KeyD" }]
+      }
+    },
+    {
+      "id": "build-range",
+      "label": "Range",
+      "description": "Build a Range. Press, then left-click. Needs a Yard.",
+      "slot": 9,
+      "defaults": {
+        "mnemonic": [{ "match": "char", "key": "e" }],
+        "grid": [{ "match": "code", "key": "KeyF" }]
+      }
+    },
+    {
+      "id": "build-sconce",
+      "label": "Sconce",
+      "description": "Build a Sconce. Press, then left-click. Needs a Yard.",
+      "slot": 10,
+      "defaults": {
+        "mnemonic": [{ "match": "char", "key": "o" }],
+        "grid": [{ "match": "code", "key": "KeyG" }]
+      }
+    },
+    {
+      "id": "build-wattle",
+      "label": "Wattle",
+      "description": "Drag a Wattle line. Sedge is spent as each piece is placed.",
+      "slot": 11,
+      "defaults": {
+        "mnemonic": [{ "match": "char", "key": "w" }],
+        "grid": [{ "match": "code", "key": "KeyZ" }]
+      }
+    },
+    {
+      "id": "repair",
+      "label": "Repair",
+      "description": "Send Riggers to repair. Press, then left-click.",
+      "slot": 12,
+      "defaults": {
+        "mnemonic": [{ "match": "char", "key": "r" }],
+        "grid": [{ "match": "code", "key": "KeyX" }]
+      }
+    },
+    {
+      "id": "flare",
+      "label": "Flare",
+      "description": "Reveal ground near the Stake. Press, then left-click.",
+      "slot": 2,
+      "defaults": {
+        "mnemonic": [{ "match": "char", "key": "f" }],
+        "grid": [{ "match": "code", "key": "KeyW" }]
+      }
+    },
+    {
+      "id": "train-gaff",
+      "label": "Gaff",
+      "description": "Train a Gaff at the Yard.",
+      "slot": 1,
+      "defaults": {
+        "mnemonic": [{ "match": "char", "key": "g" }],
+        "grid": [{ "match": "code", "key": "KeyQ" }]
+      }
+    },
+    {
+      "id": "brace",
+      "label": "Brace",
+      "description": "Root the Gaff and raise its armor. Press again to release.",
+      "slot": 6,
+      "defaults": {
+        "mnemonic": [{ "match": "char", "key": "b" }],
+        "grid": [{ "match": "code", "key": "KeyA" }]
+      }
+    },
+    {
+      "id": "build-gate",
+      "label": "Gate",
+      "description": "Turn this straight Wattle piece into a Gate.",
+      "slot": 1,
+      "defaults": {
+        "mnemonic": [{ "match": "char", "key": "t" }],
+        "grid": [{ "match": "code", "key": "KeyQ" }]
+      }
+    },
+    {
+      "id": "lock-gate",
+      "label": "Lock",
+      "description": "Keep the Gate shut, even for your units.",
+      "slot": 10,
+      "defaults": {
+        "mnemonic": [{ "match": "char", "key": "g" }],
+        "grid": [{ "match": "code", "key": "KeyG" }]
+      }
+    },
+    {
+      "id": "upgrade-hail",
+      "label": "Hail",
+      "description": "Confirm the Hail path. This choice is permanent.",
+      "slot": 1,
+      "defaults": {
+        "mnemonic": [{ "match": "char", "key": "h" }],
+        "grid": [{ "match": "code", "key": "KeyQ" }]
+      }
+    },
+    {
+      "id": "upgrade-lens",
+      "label": "Lens",
+      "description": "Confirm the Lens path. This choice is permanent.",
+      "slot": 2,
+      "defaults": {
+        "mnemonic": [{ "match": "char", "key": "l" }],
+        "grid": [{ "match": "code", "key": "KeyW" }]
+      }
+    },
+    {
+      "id": "upgrade-pitch",
+      "label": "Pitch",
+      "description": "Confirm the Pitch path. This choice is permanent.",
+      "slot": 3,
+      "defaults": {
+        "mnemonic": [{ "match": "char", "key": "p" }],
+        "grid": [{ "match": "code", "key": "KeyE" }]
+      }
+    },
+    {
+      "id": "call-early",
+      "label": "Call early",
+      "description": "Press twice to start the next wave and gain Sinter for the time skipped.",
+      "global": true,
+      "defaults": {
+        "mnemonic": [{ "match": "code", "key": "F4" }],
+        "grid": [{ "match": "code", "key": "F4" }]
+      }
+    }
+  ],
+  "controlGroups": {
+    "count": 9,
+    "keyPrefix": "Digit"
+  }
+}

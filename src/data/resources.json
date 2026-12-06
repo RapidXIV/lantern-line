@@ -1,0 +1,13 @@
+{
+  "id": "sinter",
+  "name": "Sinter",
+  "start": 200,
+  "seamAmount": 1800,
+  "carry": 5,
+  "mineTicks": 45,
+  "dropoffTicks": 9,
+  "standOff": 0.24,
+  "arriveSlack": 0.06,
+  "switchDistance": 1,
+  "nodes": ["seam", "thicket"]
+}

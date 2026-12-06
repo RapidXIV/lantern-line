@@ -1,0 +1,20 @@
+{
+  "channels": ["master", "music", "sfx", "voice"],
+  "defaults": { "master": 0.8, "music": 0.6, "sfx": 0.85, "voice": 0.9 },
+  "events": {
+    "ui.order_tick": { "file": "audio/sfx/ui/ui_order_tick.ogg", "volume": 0.35, "channel": "sfx", "cooldown": 0, "maxVoices": 32 },
+    "ui.select": { "file": "audio/sfx/ui/ui_select.ogg", "volume": 0.28, "channel": "sfx", "cooldown": 0.03, "maxVoices": 2 },
+    "ui.button": { "file": "audio/sfx/ui/ui_button.ogg", "volume": 0.3, "channel": "sfx", "cooldown": 0.02, "maxVoices": 4 },
+    "ui.move_marker": { "file": "audio/sfx/ui/ui_move_marker.ogg", "volume": 0.32, "channel": "sfx", "cooldown": 0.02, "maxVoices": 4 },
+    "ui.train_complete": { "file": "audio/sfx/ui/ui_train_complete.ogg", "volume": 0.45, "channel": "sfx", "cooldown": 0.05, "maxVoices": 2 },
+    "ui.error": { "file": "", "volume": 0, "channel": "sfx", "cooldown": 0.08, "maxVoices": 1 },
+    "weapon.carbine.fire": { "file": "audio/sfx/weapons/weapon_carbine_fire.ogg", "volume": 0.22, "channel": "sfx", "cooldown": 0.02, "maxVoices": 4 },
+    "weapon.carbine.impact": { "file": "audio/sfx/weapons/weapon_carbine_impact.ogg", "volume": 0.2, "channel": "sfx", "cooldown": 0.02, "maxVoices": 4 },
+    "env.sinter.mine": { "file": "audio/sfx/environment/env_sinter_mine.ogg", "volume": 0.2, "channel": "sfx", "cooldown": 0.05, "maxVoices": 2 },
+    "env.sinter.deposit": { "file": "audio/sfx/environment/env_sinter_deposit.ogg", "volume": 0.16, "channel": "sfx", "cooldown": 0.04, "maxVoices": 2 },
+    "env.stake.attacked": { "file": "audio/sfx/environment/env_stake_attacked.ogg", "volume": 0.6, "channel": "sfx", "cooldown": 2, "maxVoices": 1 },
+    "unit.burr.death": { "file": "audio/sfx/units/unit_burr_death.ogg", "volume": 0.4, "channel": "sfx", "cooldown": 0.02, "maxVoices": 4 },
+    "alert.supply_full": { "file": "", "volume": 0, "channel": "sfx", "cooldown": 1.5, "maxVoices": 1 },
+    "alert.pack_spawned": { "file": "", "volume": 0, "channel": "sfx", "cooldown": 0.2, "maxVoices": 1 }
+  }
+}

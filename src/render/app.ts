@@ -1,0 +1,1995 @@
+// The playable page: mouse, keys, drawing, and the frame loop.
+import { Application, Container, Graphics, Sprite, Text, Texture } from 'pixi.js';
+import { AudioBus } from '../audio/audio';
+import { cardCommandIds, formatChord, hotkeyLabel, isReserved, loadSession, matchCommands, readScheme } from '../input/bindings';
+import { normalizeKey, wheelDelta, type NormalizedKey } from '../input/normalize';
+import { rightClickAction } from '../input/orders';
+import { keptIfEmpty } from '../input/selection';
+import { loadGameData, type GameData } from '../sim/data';
+import { type Chord } from '../sim/keylint';
+import { findPath } from '../sim/pathfind';
+import { type Entity, type Order, World } from '../sim/world';
+import { Camera } from './camera';
+import { ellipseRadii, mapIsoBounds, worldToIso } from './iso';
+import { SpriteLibrary } from './sprites';
+
+interface Marker { x: number; y: number; at: number }
+interface Bill {
+  s: number;
+  d: number;
+  n: number;
+  time: number;
+  supply: number;
+  grants: number;
+  requires: string;
+  blurb: string;
+}
+interface Ping { x: number; y: number; at: number }
+interface Rect { x: number; y: number; w: number; h: number; id: string; command?: string }
+
+const GROUP_HINT = 'lantern-line-hint';
+
+export async function startGame(root: HTMLElement): Promise<void> {
+  const params = new URLSearchParams(location.search);
+  const base = loadGameData();
+  const session = loadSession(base);
+  const game = new Game(root, session.data, session.errors, {
+    seed: Number(params.get('seed') ?? 1) || 1,
+    dummies: Math.max(0, Number(params.get('dummies') ?? 0) || 0),
+    match1080: params.get('match1080') === '1' || base.view.match1080pView,
+  });
+  await game.init();
+}
+
+interface Boot {
+  seed: number;
+  dummies: number;
+  match1080: boolean;
+}
+
+class Game {
+  private readonly app = new Application();
+  private readonly worldLayer = new Container();
+  private readonly paneMask = new Graphics();
+  private readonly overlay = new Graphics();
+  private readonly hud = new Container();
+  private readonly ground = new Sprite();
+  private readonly fogSprite = new Sprite();
+  private readonly unitLayer = new Container();
+  private readonly sprites = new Map<number, Sprite>();
+  private library!: SpriteLibrary;
+  private world: World;
+  private readonly camera: Camera;
+  private readonly audio: AudioBus;
+  private worker: Worker | null = null;
+  private gridVersion = -1;
+  private readonly paths: { id: number; path: { x: number; y: number }[] }[] = [];
+  private useWorker = true;
+
+  private selected: number[] = [];
+  private activeKind: Entity['kind'] | null = null;
+  private readonly groups: number[][] = Array.from({ length: 10 }, () => []);
+  private targeting: 'move' | 'attack' | 'gather' | 'patrol' | 'rally' | 'flare' | 'repair' | 'wattle' | 'build' | null = null;
+  private buildId = '';
+  /** The Rigger build list is open. Escape closes it and does not clear the selection. */
+  private buildMenu = false;
+  private uiScale = readUiScale();
+  private pressedCommand = '';
+  private tip: { text: string; color: number }[] = [];
+  private rallyPulseAt = 0;
+  private callTap = 0;
+  private box: { x: number; y: number; x2: number; y2: number } | null = null;
+  private pointer = { x: 0, y: 0, down: false, button: -1, sx: 0, sy: 0, dragged: false, inside: false };
+  private miniDrag = false;
+  private middle = false;
+  private shift = false;
+  private focused = true;
+  private readonly held = new Set<string>();
+  private readonly pulses = new Map<number, number>();
+  private readonly markers: Marker[] = [];
+  private readonly pings: Ping[] = [];
+  private lastGroup = { n: 0, at: 0 };
+  private lastClick = { id: 0, at: 0 };
+  private scheme: string;
+  private menu = false;
+  private cheat = false;
+  private debug = false;
+  private banner = { text: '', until: 0 };
+  private incomeUntil = 0;
+  private shortageUntil = 0;
+  private readonly ui: Rect[] = [];
+  private lastTickMs = 0;
+  private frameMs = 0;
+  private fps = 0;
+  private fpsCount = 0;
+  private fpsStamp = 0;
+  private inputStamp = 0;
+  private inputLatency = 0;
+  private wheelAcc = 0;
+  private wheelLock = 0;
+  private readonly keyPan = { up: false, down: false, left: false, right: false };
+  private minimapCanvas: HTMLCanvasElement | null = null;
+  private minimapTexture: Texture | null = null;
+  private fogCanvas: HTMLCanvasElement | null = null;
+  private fogCtx: CanvasRenderingContext2D | null = null;
+  private fogOffset = { x: 0, y: 0 };
+  private readonly fogSeen: Uint8Array;
+  private layout = { scale: 1.25, edge: 30, button: 80, gap: 10, top: 76, bottom: 300, cssW: 1, cssH: 1 };
+  private readonly started = performance.now();
+  private animClock = 0;
+  private hintUntil = 0;
+
+  constructor(
+    private readonly root: HTMLElement,
+    private data: GameData,
+    errors: string[],
+    private readonly boot: Boot,
+  ) {
+    this.world = new World(data, { seed: boot.seed, dummies: boot.dummies, enableSpawner: true });
+    const stake = this.world.stake;
+    this.camera = new Camera(data.view, this.world.width, this.world.height, stake?.x ?? 48, stake?.y ?? 48);
+    this.audio = new AudioBus(data.sounds);
+    this.scheme = readScheme(data);
+    this.fogSeen = new Uint8Array(this.world.width * this.world.height);
+    this.fogSeen.fill(255);
+    if (errors.length) console.warn(errors.join('\n'));
+  }
+
+  async init(): Promise<void> {
+    await this.app.init({
+      antialias: false,
+      autoDensity: true,
+      resolution: window.devicePixelRatio || 1,
+      resizeTo: window,
+      background: 0x0b0d12,
+      preference: 'webgl',
+      roundPixels: true,
+    });
+    this.root.appendChild(this.app.canvas);
+    this.library = new SpriteLibrary(this.data.sprites);
+    await this.library.loadArt();
+    this.paintGround();
+    this.worldLayer.addChild(this.ground);
+    this.worldLayer.addChild(this.unitLayer);
+    this.worldLayer.addChild(this.overlay);
+    this.worldLayer.addChild(this.fogSprite);
+    this.worldLayer.sortableChildren = true;
+    this.ground.zIndex = 0;
+    this.unitLayer.zIndex = 10;
+    this.overlay.zIndex = 100000;
+    this.fogSprite.zIndex = 200000;
+    this.app.stage.addChild(this.paneMask);
+    this.worldLayer.mask = this.paneMask;
+    this.app.stage.addChild(this.worldLayer);
+    this.app.stage.addChild(this.hud);
+    this.resize();
+    this.bindInput();
+    this.bootWorker();
+    window.addEventListener('resize', () => this.resize());
+    let last = performance.now();
+    this.fpsStamp = last;
+    const loop = (now: number) => {
+      const dt = Math.min(50, now - last);
+      last = now;
+      this.frameMs = dt;
+      this.animClock = (now - this.started) / 1000;
+      this.step(dt, now);
+      this.fpsCount++;
+      if (now - this.fpsStamp >= 500) {
+        this.fps = (this.fpsCount * 1000) / (now - this.fpsStamp);
+        this.fpsCount = 0;
+        this.fpsStamp = now;
+      }
+      if (this.inputStamp > 0) {
+        this.inputLatency = now - this.inputStamp;
+        this.inputStamp = 0;
+      }
+    };
+    this.app.ticker.add(() => loop(performance.now()));
+    this.app.ticker.maxFPS = 0;
+  }
+
+  private bootWorker(): void {
+    try {
+      this.worker = new Worker(new URL('../worker/pathWorker.ts', import.meta.url), { type: 'module' });
+      this.worker.onmessage = (event: MessageEvent<{ results: { id: number; path: { x: number; y: number }[] }[] }>) => {
+        for (const result of event.data.results) this.paths.push(result);
+      };
+      this.worker.onerror = () => {
+        this.useWorker = false;
+      };
+    } catch {
+      this.useWorker = false;
+    }
+  }
+
+  private resize(): void {
+    const cssW = window.innerWidth;
+    const cssH = window.innerHeight;
+    const view = this.data.view;
+    const scale = this.uiScale;
+    const edge = Math.max(view.hudEdgePx, Math.round(view.hudEdgePx * scale));
+    const button = Math.round(view.commandButtonPx * scale);
+    const gap = Math.round(view.commandGapPx * scale);
+    const gridH = view.commandRows * button + (view.commandRows - 1) * gap;
+    const font = Math.round(15 * scale);
+    const top = edge + font + edge;
+    const bottom = gridH + edge + Math.round(12 * scale);
+    // The match1080 address keeps a fixed 1920×1080 world frame. The HUD scale is unchanged.
+    const framed = this.boot.match1080 && cssW >= 1920 && cssH >= 1080;
+    const pane = framed
+      ? { x: Math.floor((cssW - 1920) / 2), y: 0, w: 1920, h: 1080 }
+      : { x: 0, y: top, w: cssW, h: Math.max(1, cssH - top - bottom) };
+    this.layout = { scale, edge, button, gap, top, bottom, cssW: framed ? 1920 : cssW, cssH: framed ? 1080 : cssH };
+    this.hud.position.set(framed ? pane.x : 0, 0);
+    this.camera.resize(cssW, cssH, pane, false);
+    this.syncFogTexture();
+  }
+
+  private step(dt: number, now: number): void {
+    const tickMs = 1000 / this.world.data.sim.tickHz;
+    let acc = (this.step as { acc?: number }).acc ?? 0;
+    acc += dt;
+    let guard = 0;
+    while (acc >= tickMs && guard++ < 5) {
+      this.flushPaths();
+      const t0 = performance.now();
+      this.world.tick();
+      this.lastTickMs = performance.now() - t0;
+      this.consumeEvents(now);
+      this.dispatchPaths();
+      acc -= tickMs;
+    }
+    (this.step as { acc?: number }).acc = acc;
+    const alpha = Math.min(1, acc / tickMs);
+    this.camera.update(dt, {
+      focused: this.focused,
+      dragging: this.middle || this.pointer.dragged,
+      shift: this.shift,
+      pointerX: this.pointer.x,
+      pointerY: this.pointer.y,
+      pointerInside: this.pointer.inside,
+      up: this.keyPan.up,
+      down: this.keyPan.down,
+      left: this.keyPan.left,
+      right: this.keyPan.right,
+    });
+    this.drawWorld(alpha, now);
+    this.drawHud(now);
+  }
+
+  private flushPaths(): void {
+    for (const path of this.paths) this.world.submitPath(path.id, path.path);
+    this.paths.length = 0;
+  }
+
+  private dispatchPaths(): void {
+    const jobs = this.world.takePathRequests();
+    if (this.world.gridVersion !== this.gridVersion) {
+      this.gridVersion = this.world.gridVersion;
+      this.worker?.postMessage({ type: 'grid', w: this.world.width, h: this.world.height, cells: this.world.grid.slice() });
+    }
+    if (jobs.length === 0) return;
+    if (this.worker && this.useWorker) this.worker.postMessage({ type: 'find', jobs });
+    else {
+      for (const job of jobs) {
+        this.world.submitPath(job.id, findPath(this.world.grid, this.world.width, this.world.height, job.sx, job.sy, job.gx, job.gy, job.radius, { x: job.ex, y: job.ey }));
+      }
+    }
+  }
+
+  private consumeEvents(now: number): void {
+    for (const event of this.world.events) {
+      if (event.kind === 'sound') this.audio.play(event.id);
+      else if (event.kind === 'alert') {
+        this.pings.push({ x: event.x, y: event.y, at: now });
+        this.banner = { text: event.text, until: now + 4000 };
+        this.audio.play(event.id);
+      }       else if (event.kind === 'supply-full') {
+        this.banner = { text: event.text || this.data.strings.supplyFull, until: now + 2200 };
+        this.shortageUntil = now + this.data.view.incomeFlashMs;
+      } else if (event.kind === 'stake-lost') {
+        this.banner = { text: this.data.strings.stakeLost, until: now + 999999 };
+      }
+    }
+    if (this.world.gained > 0) this.incomeUntil = now + this.data.view.incomeFlashMs;
+  }
+
+  private paintGround(): void {
+    const bounds = mapIsoBounds(this.world.width, this.world.height, 0);
+    const pad = 64;
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.ceil(bounds.width + pad * 2);
+    canvas.height = Math.ceil(bounds.height + pad * 2 + this.data.view.plateauLift);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.imageSmoothingEnabled = false;
+    this.fogOffset = { x: -bounds.minX + pad, y: -bounds.minY + pad };
+    const ox = this.fogOffset.x;
+    const oy = this.fogOffset.y;
+    const colors = this.data.view.colors.ground;
+    const plateau = this.data.view.colors.plateau;
+    const order: { x: number; y: number }[] = [];
+    for (let y = 0; y < this.world.height; y++) {
+      for (let x = 0; x < this.world.width; x++) order.push({ x, y });
+    }
+    order.sort((a, b) => a.x + a.y - (b.x + b.y) || a.x - b.x);
+    for (const tile of order) {
+      const elev = this.world.elevation[tile.y * this.world.width + tile.x] ? this.data.view.plateauLift : 0;
+      const rock = this.world.rockTiles.some((rock) => rock.x === tile.x && rock.y === tile.y);
+      const palette = elev ? plateau : colors;
+      const color = rock ? '#1A1612' : palette[(tile.x * 3 + tile.y * 5) % palette.length];
+      const pts = tilePoly(tile.x, tile.y, elev, ox, oy);
+      if (elev) this.cliff(ctx, tile.x, tile.y, pts);
+      fillPoly(ctx, pts, color);
+      if (elev) {
+        ctx.strokeStyle = this.data.view.colors.plateauLip;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x, pts[0].y);
+        ctx.lineTo(pts[1].x, pts[1].y);
+        ctx.moveTo(pts[0].x, pts[0].y);
+        ctx.lineTo(pts[3].x, pts[3].y);
+        ctx.stroke();
+      }
+    }
+    const stake = this.data.map.stakeTile;
+    const [fw, fh] = this.data.stake.footprint;
+    const apron = [
+      worldToIso(stake[0], stake[1]),
+      worldToIso(stake[0] + fw, stake[1]),
+      worldToIso(stake[0] + fw, stake[1] + fh),
+      worldToIso(stake[0], stake[1] + fh),
+    ].map((p) => ({ x: p.x + ox, y: p.y + oy }));
+    fillPoly(ctx, apron, '#157A8033');
+    ctx.strokeStyle = '#157A80';
+    ctx.stroke();
+    const texture = Texture.from(canvas);
+    texture.source.scaleMode = 'nearest';
+    this.ground.texture = texture;
+    this.ground.position.set(-ox, -oy);
+    this.fogCanvas = document.createElement('canvas');
+    this.fogCanvas.width = canvas.width;
+    this.fogCanvas.height = canvas.height;
+    this.fogCtx = this.fogCanvas.getContext('2d');
+    this.syncFogTexture();
+  }
+
+  private cliff(ctx: CanvasRenderingContext2D, tx: number, ty: number, pts: { x: number; y: number }[]): void {
+    const depth = this.data.view.plateauLift;
+    const east = tx + 1 < this.world.width ? this.world.elevation[ty * this.world.width + tx + 1] : 0;
+    const south = ty + 1 < this.world.height ? this.world.elevation[(ty + 1) * this.world.width + tx] : 0;
+    ctx.fillStyle = '#6E7C72';
+    if (!east) fillPoly(ctx, [pts[1], pts[2], { x: pts[2].x, y: pts[2].y + depth }, { x: pts[1].x, y: pts[1].y + depth }], '#6E7C72');
+    if (!south) fillPoly(ctx, [pts[2], pts[3], { x: pts[3].x, y: pts[3].y + depth }, { x: pts[2].x, y: pts[2].y + depth }], '#8AA090');
+  }
+
+  private syncFogTexture(): void {
+    if (!this.fogCanvas) return;
+    if (!this.fogSprite.texture || this.fogSprite.texture === Texture.EMPTY) {
+      const texture = Texture.from(this.fogCanvas);
+      texture.source.scaleMode = 'nearest';
+      this.fogSprite.texture = texture;
+      this.fogSprite.position.set(-this.fogOffset.x, -this.fogOffset.y);
+    }
+  }
+
+  private updateFog(): void {
+    const ctx = this.fogCtx;
+    if (!ctx) return;
+    const w = this.world.width;
+    let changed = false;
+    for (let i = 0; i < this.world.fog.length; i++) {
+      const state = this.world.fog[i];
+      if (state === this.fogSeen[i]) continue;
+      this.fogSeen[i] = state;
+      changed = true;
+      const x = i % w;
+      const y = (i - x) / w;
+      const pts = tilePoly(x, y, 0, this.fogOffset.x, this.fogOffset.y);
+      ctx.globalCompositeOperation = 'destination-out';
+      fillPoly(ctx, pts, '#000');
+      ctx.globalCompositeOperation = 'source-over';
+      if (state === 0) fillPoly(ctx, pts, this.data.view.colors.unexplored);
+      else if (state === 1) fillPoly(ctx, pts, 'rgba(11,13,18,0.55)');
+    }
+    if (changed && this.fogSprite.texture?.source) this.fogSprite.texture.source.update();
+  }
+
+  private drawWorld(alpha: number, now: number): void {
+    const dpr = window.devicePixelRatio || 1;
+    const pos = this.camera.containerPosition(dpr);
+    this.worldLayer.position.set(pos.x, pos.y);
+    this.worldLayer.scale.set(this.camera.zoom);
+    const pane = this.camera.pane;
+    this.paneMask.clear();
+    this.paneMask.rect(pane.x, pane.y, pane.w, pane.h).fill(0xffffff);
+    this.updateFog();
+    const seen = new Set<number>();
+    const draw: Entity[] = [];
+    for (const entity of this.world.entities) {
+      if (!this.visibleEntity(entity)) continue;
+      draw.push(entity);
+      seen.add(entity.id);
+    }
+    draw.sort((a, b) => {
+      const pa = worldToIso(a.x, a.y);
+      const pb = worldToIso(b.x, b.y);
+      return pa.y - pb.y || pa.x - pb.x;
+    });
+    for (const entity of draw) {
+      let sprite = this.sprites.get(entity.id);
+      if (!sprite) {
+        sprite = new Sprite();
+        sprite.roundPixels = true;
+        this.sprites.set(entity.id, sprite);
+        this.unitLayer.addChild(sprite);
+      }
+      const shown = this.displayEntity(entity, alpha);
+      const id = spriteId(entity);
+      const metrics = this.library.metrics(id);
+      const anim = this.displayAnim(entity);
+      const facing = facingName(entity.facing);
+      const time = anim === 'death' ? Math.max(0, (this.world.tickCount - entity.deathTick) / this.world.data.sim.tickHz) : this.animClock;
+      const frame = this.picture(entity, id, anim, facing, time);
+      if (frame.texture) {
+        sprite.texture = frame.texture;
+        sprite.anchor.set(metrics.pivot[0] / metrics.cell[0], metrics.pivot[1] / metrics.cell[1]);
+        sprite.scale.set(frame.flip ? -1 : 1, 1);
+        sprite.position.set(shown.x, shown.y);
+        sprite.visible = true;
+        sprite.alpha = entity.dead ? Math.max(0, 1 - (this.world.tickCount - entity.deathTick) / (this.world.data.sim.tickHz * 0.8)) : 1;
+        sprite.tint = (this.pulses.get(entity.id) ?? 0) > now ? 0xc5f6f0 : 0xffffff;
+      }
+    }
+    for (const [id, sprite] of this.sprites) {
+      if (!seen.has(id)) sprite.visible = false;
+    }
+    this.drawOverlay(alpha, now);
+  }
+
+  private displayEntity(entity: Entity, alpha: number): { x: number; y: number } {
+    const jump = (entity.x - entity.prevX) ** 2 + (entity.y - entity.prevY) ** 2 > 9;
+    const x = jump ? entity.x : entity.prevX + (entity.x - entity.prevX) * alpha;
+    const y = jump ? entity.y : entity.prevY + (entity.y - entity.prevY) * alpha;
+    return worldToIso(x, y);
+  }
+
+  private picture(entity: Entity, id: string, anim: string, facing: string, time: number): { texture: Texture; flip: boolean } {
+    if (entity.kind === 'seam' || entity.kind === 'thicket') {
+      const ratio = entity.maxHp > 0 ? entity.seamAmount / entity.maxHp : 0;
+      const index = ratio <= 0 ? 3 : ratio <= 1 / 3 ? 2 : ratio <= 2 / 3 ? 1 : 0;
+      return this.library.sheet(id, 'states', index);
+    }
+    if (entity.kind === 'wattle') return this.library.sheet(id, entity.hp <= entity.maxHp * 0.5 ? 'damaged' : 'autotile', this.wallMask(entity));
+    if (entity.kind === 'gate') return this.library.sheet(id, 'states', entity.gateLocked ? 2 : entity.gateOpen ? 1 : 0);
+    return this.library.frame(id, anim, facing, time);
+  }
+
+  private wallMask(entity: Entity): number {
+    const neighbor = (x: number, y: number) => this.world.entities.some((other) => !other.dead && other.tileX === x && other.tileY === y && (other.kind === 'wattle' || other.kind === 'gate'));
+    let mask = 0;
+    if (neighbor(entity.tileX, entity.tileY - 1)) mask += 1;
+    if (neighbor(entity.tileX + 1, entity.tileY)) mask += 2;
+    if (neighbor(entity.tileX, entity.tileY + 1)) mask += 4;
+    if (neighbor(entity.tileX - 1, entity.tileY)) mask += 8;
+    return mask;
+  }
+
+  private displayAnim(entity: Entity): string {
+    for (const cmd of this.world.pending) {
+      if (cmd.kind !== 'order' || !cmd.ids.includes(entity.id)) continue;
+      if (cmd.order.type === 'move' || cmd.order.type === 'attackMove' || cmd.order.type === 'gather' || cmd.order.type === 'patrol' || cmd.order.type === 'return') {
+        return 'move';
+      }
+    }
+    if (entity.dead) return 'death';
+    return entity.anim === 'death' ? 'idle' : entity.anim;
+  }
+
+  private visibleEntity(entity: Entity): boolean {
+    if (entity.kind === 'seam' && entity.dead && entity.seamAmount <= 0) return false;
+    const tx = Math.floor(entity.x);
+    const ty = Math.floor(entity.y);
+    if (tx < 0 || ty < 0 || tx >= this.world.width || ty >= this.world.height) return false;
+    const fog = this.world.fog[ty * this.world.width + tx];
+    if (entity.kind === 'stake' || entity.kind === 'seam' || entity.kind === 'thicket' || entity.structure) return fog !== 0;
+    if (entity.dead) return fog !== 0;
+    return fog === 2;
+  }
+
+  private drawOverlay(alpha: number, now: number): void {
+    const g = this.overlay;
+    g.clear();
+    const zoom = this.camera.zoom;
+    const px = (screen: number) => screen / zoom;
+    const selected = new Set(this.selected);
+    const fadeTicks = this.world.data.sim.tickHz * this.world.data.sim.deathFadeSeconds;
+    for (const entity of this.world.entities) {
+      if (!entity.dead || entity.kind === 'stake' || !this.visibleEntity(entity)) continue;
+      const age = (this.world.tickCount - entity.deathTick) / fadeTicks;
+      if (age >= 1) continue;
+      const stain = this.displayEntity(entity, alpha);
+      const blot = ellipseRadii(Math.max(0.28, entity.radius * 1.6));
+      g.ellipse(stain.x, stain.y, blot.a, blot.b).fill({ color: entity.team === 'bug' ? 0x3c1c2c : 0x12343a, alpha: 0.7 * (1 - age) });
+    }
+    for (const entity of this.world.entities) {
+      if (!this.visibleEntity(entity) || entity.dead && entity.kind !== 'stake') continue;
+      const shown = this.displayEntity(entity, alpha);
+      if (selected.has(entity.id)) {
+        const ring = ellipseRadii(Math.max(0.2, entity.radius));
+        g.ellipse(shown.x, shown.y, ring.a + px(2), ring.b + px(2)).stroke({ width: px(2), color: 0x3ed0c8 });
+      }
+      const hurt = entity.hp < entity.maxHp || selected.has(entity.id);
+      const metrics = this.library.metrics(spriteId(entity));
+      const barW = metrics.cell[0] * 0.75;
+      const barH = px(3 * Math.max(zoom, 2));
+      const x = shown.x - barW / 2;
+      const hpY = shown.y - (entity.kind === 'stake' ? 70 : 28);
+      if (hurt && entity.maxHp > 0 && entity.kind !== 'seam' && entity.kind !== 'thicket') {
+        const ratio = Math.max(0, entity.hp / entity.maxHp);
+        const color = ratio <= 0.33 ? 0xe03c38 : ratio <= 0.66 ? 0xe8b030 : 0x3cc86a;
+        g.rect(x, hpY, barW, barH).fill({ color: 0x12161c });
+        g.rect(x, hpY, barW * ratio, barH).fill({ color });
+      }
+      const work = this.workRatio(entity);
+      if (work !== null) {
+        const y = hpY - barH - px(3);
+        g.rect(x, y, barW, barH).fill({ color: 0x12161c });
+        g.rect(x, y, barW * work, barH).fill({ color: 0x3ed0c8 });
+      }
+    }
+    if (this.activeKind === 'carbine') {
+      const range = ellipseRadii(0.3 + (this.data.units.carbine?.range ?? 5));
+      for (const id of this.selected) {
+        const entity = this.world.byId(id);
+        if (!entity || entity.kind !== 'carbine' || entity.dead) continue;
+        const shown = this.displayEntity(entity, alpha);
+        dashEllipse(g, shown.x, shown.y, range.a, range.b, px(2), 0x3ed0c8);
+      }
+    }
+    this.drawSconceRings(g);
+    this.drawRally(g, px);
+    if (this.shift) this.drawQueues(g, px(2));
+    for (let i = this.markers.length - 1; i >= 0; i--) {
+      const marker = this.markers[i];
+      const age = (now - marker.at) / this.data.view.moveMarkerMs;
+      if (age >= 1) {
+        this.markers.splice(i, 1);
+        continue;
+      }
+      const iso = worldToIso(marker.x, marker.y);
+      const ring = ellipseRadii(0.45 * (1 - age) + 0.15);
+      g.ellipse(iso.x, iso.y, ring.a, ring.b).stroke({ width: px(2), color: 0x3ed0c8, alpha: 1 - age });
+    }
+    }
+
+  /** Weapon range and lamp sight, both read from data so Balance can change them. */
+  private drawSconceRings(g: Graphics): void {
+    for (const id of this.selected) {
+      const entity = this.world.byId(id);
+      if (!entity || entity.kind !== 'sconce' || entity.dead || entity.constructLeft > 0) continue;
+      const shown = worldToIso(entity.x, entity.y);
+      const weapon = ellipseRadii(entity.range);
+      const lamp = ellipseRadii(this.data.phase2.lampRadius);
+      g.ellipse(shown.x, shown.y, weapon.a, weapon.b).stroke({ width: 1.5, color: 0xe7c36a, alpha: 0.85 });
+      g.ellipse(shown.x, shown.y, lamp.a, lamp.b).stroke({ width: 1, color: 0xf4efe4, alpha: 0.35 });
+    }
+  }
+
+  /** Cyan flag and dashed line. Only while the Stake is selected. Drawing it does not affect clicks. */
+  private drawRally(g: Graphics, px: (screen: number) => number): void {
+    const stake = this.world.stake;
+    const marker = this.world.rallyMarker(!!stake && this.selected.includes(stake.id));
+    if (!marker || !stake) return;
+    const from = worldToIso(stake.x, stake.y);
+    const to = worldToIso(marker.x, marker.y);
+    const dist = Math.hypot(to.x - from.x, to.y - from.y);
+    const steps = Math.max(1, Math.floor(dist / 10));
+    for (let i = 0; i < steps; i += 2) {
+      const t0 = i / steps;
+      const t1 = Math.min(1, (i + 1) / steps);
+      g.moveTo(from.x + (to.x - from.x) * t0, from.y + (to.y - from.y) * t0);
+      g.lineTo(from.x + (to.x - from.x) * t1, from.y + (to.y - from.y) * t1);
+    }
+    g.stroke({ width: px(1.5), color: 0x3ed0c8, alpha: 0.95 });
+    const scale = marker.pulse ? 1 + 0.45 * Math.max(0, Math.sin(((this.rallyPulseAt ? performance.now() - this.rallyPulseAt : 0) / 1000) * Math.PI * 4)) : 1;
+    if (marker.pulse && !this.rallyPulseAt) this.rallyPulseAt = performance.now();
+    if (!marker.pulse) this.rallyPulseAt = 0;
+    g.moveTo(to.x, to.y).lineTo(to.x, to.y - 16 * scale).stroke({ width: px(2), color: 0x3ed0c8 });
+    g.ellipse(to.x, to.y - 16 * scale, 7 * scale, 4 * scale).fill({ color: 0x3ed0c8, alpha: marker.pulse ? 1 : 0.9 });
+  }
+
+  private drawQueues(g: Graphics, width: number): void {
+    for (const id of this.selected) {
+      const entity = this.world.byId(id);
+      if (!entity) continue;
+      const points = [{ x: entity.x, y: entity.y }];
+      if (entity.hasGoal) points.push({ x: entity.goalX, y: entity.goalY });
+      for (const order of entity.orders) {
+        if (order.x || order.y) points.push({ x: order.x, y: order.y });
+      }
+      for (let i = 1; i < points.length; i++) {
+        const a = worldToIso(points[i - 1].x, points[i - 1].y);
+        const b = worldToIso(points[i].x, points[i].y);
+        const dist = Math.hypot(b.x - a.x, b.y - a.y);
+        const steps = Math.max(1, Math.floor(dist / 8));
+        for (let s = 0; s < steps; s += 2) {
+          const t = s / steps;
+          g.circle(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, width).fill({ color: 0x3ed0c8, alpha: 0.9 });
+        }
+        g.circle(b.x, b.y, width * 2).stroke({ width, color: 0x3ed0c8 });
+      }
+    }
+  }
+
+  private drawHud(now: number): void {
+    const { scale, edge, top, bottom, cssW, cssH } = this.layout;
+    const bottomY = cssH - bottom;
+    for (const child of this.hud.removeChildren()) child.destroy({ children: true, texture: false });
+    this.ui.length = 0;
+    this.tip = [];
+    const bg = new Graphics();
+    bg.rect(0, 0, cssW, top).fill({ color: 0x16130f });
+    bg.rect(0, bottomY, cssW, bottom).fill({ color: 0x16130f });
+    bg.moveTo(0, top).lineTo(cssW, top).stroke({ width: 1, color: 0x3ed0c8 });
+    this.hud.addChild(bg);
+    this.drawTop(now, cssW, top);
+    this.drawMinimap(bottomY, bottom);
+    this.drawInfo(bottomY);
+    this.drawCard(bottomY, cssW, now);
+    this.drawBox();
+    const font = Math.round(15 * scale);
+    if (this.banner.text && now < this.banner.until) {
+      this.hud.addChild(text(this.banner.text, cssW / 2, top + edge * 0.45, font, 0xfff4c8, 0.5));
+    }
+    if (now < this.hintUntil) {
+      this.hud.addChild(text(this.data.strings.groupHint, cssW / 2, top + edge * 0.45 + font + 4, Math.round(13 * scale), 0xe8b030, 0.5));
+    }
+    this.drawTip(cssW, cssH);
+    if (this.menu) this.drawMenu(cssW, cssH);
+    if (this.cheat) this.drawCheat(cssW, cssH);
+    if (this.world.stakeLost) this.drawDefeat(cssW, cssH, now);
+    if (this.debug) this.drawDebug(now);
+    this.updateCursor();
+  }
+
+  private drawTop(now: number, cssW: number, barH: number): void {
+    const { scale, edge } = this.layout;
+    const font = Math.round(14 * scale);
+    const stake = this.world.stake;
+    const menuW = Math.round(72 * scale);
+    this.hitButton(edge, edge * 0.35, menuW, Math.max(font + 8, barH - edge), 'menu', () => {});
+    this.hud.addChild(text(this.data.strings.menu, edge + menuW / 2, barH / 2, font, 0xf4efe4, 0.5, 0.5));
+    if (stake) {
+      const ratio = Math.max(0, stake.hp / stake.maxHp);
+      const g = new Graphics();
+      const barX = edge + menuW + Math.round(16 * scale);
+      g.rect(barX, barH / 2 - 6, Math.round(140 * scale), 12).fill({ color: 0x12161c });
+      g.rect(barX, barH / 2 - 6, Math.round(140 * scale) * ratio, 12).fill({ color: ratio <= 0.33 ? 0xe03c38 : 0x3cc86a });
+      this.hud.addChild(g);
+      this.hud.addChild(text(`${stake.hp | 0}`, barX + Math.round(70 * scale), barH / 2, Math.round(12 * scale), 0xf4efe4, 0.5, 0.5));
+    }
+    const secs = this.world.tickCount / this.world.data.sim.tickHz;
+    const info = this.world.waveInfo();
+    const flag = info.bossSoon ? '  BOSS' : info.eliteSoon ? '  ELITE' : '';
+    const welts = this.world.announcedWelts
+      .map((welt) => (welt.x < 16 ? 'W' : welt.x > this.world.width - 16 ? 'E' : welt.y < 16 ? 'N' : 'S'))
+      .join(' ');
+    const center = `${formatClock(secs)}  ${this.data.strings.wave} ${info.wave}  ${this.data.strings.threat} ${info.threat}  ${formatClock(info.seconds)}${flag}${welts ? `  ${welts}` : ''}`;
+    const sinterColor = now < this.shortageUntil ? 0xe03c38 : now < this.incomeUntil ? 0xfff4c8 : 0xf4efe4;
+    const resourceLeft = this.drawResources(cssW, barH, font, sinterColor);
+    const leftLimit = edge + menuW + Math.round(170 * scale);
+    const room = resourceLeft - leftLimit;
+    const plateFont = room < center.length * font * 0.5 ? Math.max(11, Math.round(font * 0.8)) : font;
+    const mid = leftLimit + room / 2;
+    this.hud.addChild(text(center, mid, barH / 2, plateFont, 0xf4efe4, 0.5, 0.5));
+  }
+
+  /** Packs the four counters from the right and returns the empty space they leave. */
+  private drawResources(cssW: number, barH: number, font: number, sinterColor: number): number {
+    const gap = Math.round(16 * this.layout.scale);
+    const items = [
+      { label: `${this.data.strings.sinter} ${Math.floor(this.world.previewSinter())}`, color: sinterColor },
+      { label: `${this.data.strings.sedge} ${Math.floor(this.world.sedge)}`, color: 0xf4efe4 },
+      { label: `${this.data.strings.naphtha} ${Math.floor(this.world.naphtha)}`, color: 0xf4efe4 },
+      { label: `${this.data.strings.supply} ${this.world.supplyUsed()}/${this.world.supplyCap()}`, color: 0xf4efe4 },
+    ];
+    let x = cssW - this.layout.edge;
+    for (let i = items.length - 1; i >= 0; i--) {
+      const width = items[i].label.length * font * 0.56;
+      this.hud.addChild(text(items[i].label, x, barH / 2, font, items[i].color, 1, 0.5));
+      x -= width + gap;
+    }
+    return x;
+  }
+
+  private drawMinimap(bottomY: number, bottom: number): void {
+    const { scale, edge } = this.layout;
+    const mw = Math.round(this.data.view.minimapWPx * scale);
+    const mh = Math.min(bottom - edge, Math.round(this.data.view.minimapHPx * scale));
+    const x = edge;
+    const y = bottomY + bottom - edge - mh;
+    if (!this.minimapCanvas || this.minimapCanvas.width !== mw) {
+      this.minimapCanvas = document.createElement('canvas');
+      this.minimapCanvas.width = mw;
+      this.minimapCanvas.height = mh;
+      this.minimapTexture?.destroy(true);
+      this.minimapTexture = Texture.from(this.minimapCanvas);
+      this.minimapTexture.source.scaleMode = 'nearest';
+    }
+    paintMinimap(this.minimapCanvas, this.world, this.data);
+    this.minimapTexture?.source.update();
+    const sprite = new Sprite(this.minimapTexture!);
+    sprite.position.set(x, y);
+    this.hud.addChild(sprite);
+    this.ui.push({ x, y, w: mw, h: mh, id: 'minimap' });
+    const g = new Graphics();
+    const bounds = mapIsoBounds(this.world.width, this.world.height, 0);
+    const project = (wx: number, wy: number) => {
+      const iso = worldToIso(wx, wy);
+      return {
+        x: x + ((iso.x - bounds.minX) / bounds.width) * mw,
+        y: y + ((iso.y - bounds.minY) / bounds.height) * mh,
+      };
+    };
+    const corners = [
+      this.camera.screenToWorld(this.camera.pane.x, this.camera.pane.y),
+      this.camera.screenToWorld(this.camera.pane.x + this.camera.pane.w, this.camera.pane.y),
+      this.camera.screenToWorld(this.camera.pane.x + this.camera.pane.w, this.camera.pane.y + this.camera.pane.h),
+      this.camera.screenToWorld(this.camera.pane.x, this.camera.pane.y + this.camera.pane.h),
+    ].map((p) => project(p.x, p.y));
+    g.poly(corners.flatMap((p) => [p.x, p.y])).stroke({ width: 1, color: 0xf4efe4 });
+    const now = performance.now();
+    for (let i = this.pings.length - 1; i >= 0; i--) {
+      const ping = this.pings[i];
+      const age = (now - ping.at) / 1500;
+      if (age >= 1) {
+        this.pings.splice(i, 1);
+        continue;
+      }
+      const p = project(ping.x, ping.y);
+      g.circle(p.x, p.y, 4 + age * 16).stroke({ width: 2, color: 0xc47a9a, alpha: 1 - age });
+    }
+    this.hud.addChild(g);
+  }
+
+  private drawInfo(bottomY: number): void {
+    const { scale, edge } = this.layout;
+    const entities = this.selected.map((id) => this.world.byId(id)).filter((e): e is Entity => !!e && !e.dead);
+    const mw = Math.round(this.data.view.minimapWPx * scale);
+    const x = edge + mw + Math.round(16 * scale);
+    if (entities.length === 0) return;
+    const font = Math.round(16 * scale);
+    const small = Math.round(13 * scale);
+    if (entities.length === 1) {
+      const entity = entities[0];
+      let y = bottomY + edge * 0.4;
+      this.hud.addChild(text(entity.name, x, y, font, 0xf4efe4, 0, 0));
+      y += font + 4;
+      this.hud.addChild(text(`${Math.ceil(entity.hp)} / ${entity.maxHp}`, x, y, small, 0xc9d4dc, 0, 0));
+      y += small + 2;
+      this.hud.addChild(text(`Armor ${entity.armor}`, x, y, small, 0xc9d4dc, 0, 0));
+      y += small + 4;
+      statLines(entity, this.data).forEach((line) => {
+        this.hud.addChild(text(line, x, y, small, 0xc9d4dc, 0, 0));
+        y += small + 2;
+      });
+      this.drawWork(entity, x, y);
+      return;
+    }
+    const size = Math.round(28 * scale);
+    entities.slice(0, 24).forEach((entity, i) => {
+      const col = i % 12;
+      const row = Math.floor(i / 12);
+      const bx = x + col * (size + 6);
+      const by = bottomY + edge * 0.35 + row * (size + 10);
+      const g = new Graphics();
+      g.rect(bx, by, size, size).fill({ color: entity.team === 'bug' ? 0x3c1c2c : 0x157a80 });
+      g.rect(bx, by, size, size).stroke({ width: 1, color: 0x12161c });
+      const ratio = Math.max(0, entity.hp / entity.maxHp);
+      g.rect(bx, by + size + 1, size, 3).fill({ color: 0x12161c });
+      g.rect(bx, by + size + 1, size * ratio, 3).fill({ color: 0x3cc86a });
+      this.hud.addChild(g);
+      this.hud.addChild(text(entity.mark || entity.name.slice(0, 1), bx + size / 2, by + size / 2, small, 0xf4efe4, 0.5, 0.5));
+    });
+  }
+
+  /** Selected building: a large bar, seconds left, and the queue. Clicking an icon cancels it. */
+  private drawWork(entity: Entity, x: number, y: number): void {
+    const { scale } = this.layout;
+    const hz = this.world.data.sim.tickHz;
+    const queue = entity.kind === 'stake' ? this.world.previewQueue() : entity.queue;
+    const g = new Graphics();
+    const barW = Math.round(180 * scale);
+    const barH = Math.round(10 * scale);
+    if (entity.constructLeft > 0 && entity.constructTotal > 0) {
+      const ratio = 1 - entity.constructLeft / entity.constructTotal;
+      const secs = (entity.constructLeft / hz).toFixed(1);
+      g.rect(x, y, barW, barH).fill({ color: 0x12161c });
+      g.rect(x, y, barW * ratio, barH).fill({ color: 0x3ed0c8 });
+      this.hud.addChild(g);
+      this.hud.addChild(text(`${secs}s`, x + barW + 8, y + barH / 2, Math.round(13 * scale), 0xf4efe4, 0, 0.5));
+      return;
+    }
+    if (queue.length === 0) return;
+    const item = queue[0];
+    const ratio = item.total > 0 ? 1 - item.remaining / item.total : 0;
+    const secs = (Math.max(0, item.remaining) / hz).toFixed(1);
+    g.rect(x, y, barW, barH).fill({ color: 0x12161c });
+    g.rect(x, y, barW * ratio, barH).fill({ color: 0x3ed0c8 });
+    this.hud.addChild(g);
+    this.hud.addChild(text(`${item.unit}  ${secs}s`, x + barW + 8, y + barH / 2, Math.round(13 * scale), 0xf4efe4, 0, 0.5));
+    this.drawQueue(x, y + barH + 8, queue, entity.kind === 'stake' ? 0 : entity.id);
+  }
+
+  private drawQueue(x: number, y: number, queue: { unit: string; remaining: number; total: number }[], buildingId: number): void {
+    const { scale } = this.layout;
+    const size = Math.round(36 * scale);
+    queue.slice(0, 5).forEach((item, index) => {
+      const bx = x + index * (size + 6);
+      const g = new Graphics();
+      g.roundRect(bx, y, size, size, 3).fill({ color: 0x241c16 });
+      g.roundRect(bx, y, size, size, 3).stroke({ width: 1, color: 0x3ed0c8 });
+      const ratio = item.total > 0 ? 1 - item.remaining / item.total : 0;
+      g.rect(bx, y + size - 5, size * ratio, 4).fill({ color: 0x3ed0c8 });
+      this.hud.addChild(g);
+      this.hud.addChild(text(item.unit.slice(0, 1).toUpperCase(), bx + size / 2, y + size / 2 - 2, Math.round(16 * scale), 0xf4efe4, 0.5, 0.5));
+      this.ui.push({ x: bx, y, w: size, h: size, id: `queue-${buildingId}-${index}` });
+    });
+  }
+
+  private drawCard(bottomY: number, cssW: number, now: number): void {
+    const { edge, button, gap } = this.layout;
+    const cols = this.data.view.commandCols;
+    const gridW = cols * button + (cols - 1) * gap;
+    const x0 = cssW - edge - gridW;
+    const y0 = bottomY + this.layout.bottom - edge - (this.data.view.commandRows * button + (this.data.view.commandRows - 1) * gap);
+    const card = this.currentCard();
+    const ids = this.data.keys.cards[card ?? ''] ?? [];
+    for (const id of ids) {
+      const command = this.data.commands.find((entry) => entry.id === id);
+      if (!command || command.slot === undefined) continue;
+      const col = (command.slot - 1) % cols;
+      const row = Math.floor((command.slot - 1) / cols);
+      const x = x0 + col * (button + gap);
+      const y = y0 + row * (button + gap);
+      const bill = this.billFor(id);
+      const reason = this.buttonReason(id);
+      const afford = reason === '';
+      const hovered = this.inHud(this.pointer.x, this.pointer.y, { x, y, w: button, h: button, id: '' });
+      const pressed = this.held.has(id) || this.pressedCommand === id;
+      const g = new Graphics();
+      const fill = afford ? (pressed ? 0x157a80 : hovered ? 0x2a4038 : 0x241c16) : 0x3a342c;
+      const stroke = afford ? (hovered || pressed ? 0xc5f6f0 : 0x3ed0c8) : 0x6a6458;
+      g.roundRect(x, y, button, button, 4).fill({ color: fill });
+      g.roundRect(x, y, button, button, 4).stroke({ width: hovered || pressed ? 2 : 1, color: stroke });
+      this.hud.addChild(g);
+      const labelColor = afford ? 0xf4efe4 : 0xe4e0d8;
+      this.hud.addChild(text(command.label, x + button / 2, y + button * 0.28, Math.max(12, Math.round(button * 0.18)), labelColor, 0.5, 0.5));
+      const key = hotkeyLabel(command, this.scheme);
+      this.hud.addChild(text(key, x + button - 6, y + 4, Math.max(11, Math.round(button * 0.16)), 0xe8b030, 1, 0));
+      if (bill && (bill.s > 0 || bill.d > 0 || bill.n > 0)) this.drawCost(g, x + 6, y + button - 8, bill);
+      if (!afford) {
+        const reasonSize = Math.max(8, Math.min(Math.round(button * 0.13), Math.floor((button - 8) / reason.length * 1.55)));
+        this.hud.addChild(text(reason, x + button / 2, y + button * 0.55, reasonSize, 0xe03c38, 0.5, 0.5));
+      }
+      this.ui.push({ x, y, w: button, h: button, id: `cmd-${id}`, command: id });
+      if (hovered) {
+        this.tip = this.tipLines(command.label, key, bill, command.description, reason);
+        if (!afford) this.shortageUntil = Math.max(this.shortageUntil, now);
+      }
+    }
+  }
+
+  /** Small resource marks and numbers, read from the building and unit tables. */
+  private drawCost(g: Graphics, x: number, y: number, bill: Bill): void {
+    const { scale } = this.layout;
+    const size = Math.max(10, Math.round(11 * scale));
+    let cursor = x;
+    const mark = (amount: number, color: number) => {
+      if (amount <= 0) return;
+      const dot = Math.max(3, Math.round(3.5 * scale));
+      g.roundRect(cursor, y - dot, dot * 2, dot * 2, 1).fill({ color });
+      const node = text(String(amount), cursor + dot * 2 + 2, y, size, 0xf4efe4, 0, 0.5);
+      this.hud.addChild(node);
+      cursor += dot * 2 + 2 + String(amount).length * size * 0.65 + 6;
+    };
+    mark(bill.s, 0xc9d4dc);
+    mark(bill.d, 0x7a9a40);
+    mark(bill.n, 0xe8b030);
+  }
+
+  private drawBox(): void {
+    if (!this.box) return;
+    const x = Math.min(this.box.x, this.box.x2);
+    const y = Math.min(this.box.y, this.box.y2);
+    const w = Math.abs(this.box.x2 - this.box.x);
+    const h = Math.abs(this.box.y2 - this.box.y);
+    if (w < 1 && h < 1) return;
+    const g = new Graphics();
+    g.rect(x, y, w, h).stroke({ width: 1, color: 0x3ed0c8, pixelLine: true });
+    this.hud.addChild(g);
+  }
+
+  private drawMenu(cssW: number, cssH: number): void {
+    const { scale } = this.layout;
+    const panelW = Math.round(420 * scale);
+    const panelH = Math.round(460 * scale);
+    const g = new Graphics();
+    g.rect(0, 0, cssW, cssH).fill({ color: 0x0b0d12, alpha: 0.72 });
+    g.roundRect(cssW / 2 - panelW / 2, cssH / 2 - panelH / 2, panelW, panelH, 4).fill({ color: 0x16130f });
+    this.hud.addChild(g);
+    const left = cssW / 2 - panelW / 2 + Math.round(28 * scale);
+    const buttonW = panelW - Math.round(56 * scale);
+    let y = cssH / 2 - panelH / 2 + Math.round(24 * scale);
+    this.hud.addChild(text(this.data.strings.gameTitle, cssW / 2, y, Math.round(22 * scale), 0xf4efe4, 0.5));
+    y += Math.round(40 * scale);
+    const rows = [
+      ['resume', this.data.strings.resume],
+      ['fullscreen', this.data.strings.fullscreen],
+      ['scheme', this.scheme === 'grid' ? this.data.strings.schemeGrid : this.data.strings.schemeMnemonic],
+      ['restart', this.data.strings.restart],
+    ];
+    const rowH = Math.round(40 * scale);
+    rows.forEach((row) => {
+      this.paintMenuButton(left, y, buttonW, rowH - 6, row[0], row[1], false);
+      y += rowH;
+    });
+    y += Math.round(8 * scale);
+    this.hud.addChild(text(this.data.strings.uiSize, cssW / 2, y, Math.round(14 * scale), 0xc9d4dc, 0.5));
+    y += Math.round(24 * scale);
+    const scales = this.data.view.uiScales;
+    const scaleW = Math.round(buttonW / scales.length) - 8;
+    scales.forEach((value, i) => {
+      const sx = left + i * (scaleW + 8);
+      this.paintMenuButton(sx, y, scaleW, rowH - 6, `scale-${value}`, `${Math.round(value * 100)}%`, value === this.uiScale);
+    });
+    y += rowH + Math.round(8 * scale);
+    this.data.sounds.channels.forEach((channel, i) => {
+      const x = left + i * Math.round(90 * scale);
+      this.hud.addChild(text(channel, x + 30, y, Math.round(12 * scale), 0xc9d4dc, 0.5));
+      const vol = this.audio.volume(channel);
+      const bar = new Graphics();
+      bar.rect(x, y + 16, 60, 8).fill({ color: 0x2a241c });
+      bar.rect(x, y + 16, 60 * vol, 8).fill({ color: 0x3ed0c8 });
+      this.hud.addChild(bar);
+      this.ui.push({ x, y: y + 12, w: 60, h: 16, id: `vol-${channel}` });
+    });
+  }
+
+  private paintMenuButton(x: number, y: number, w: number, h: number, id: string, label: string, on: boolean): void {
+    const hovered = this.inHud(this.pointer.x, this.pointer.y, { x, y, w, h, id });
+    const box = new Graphics();
+    box.roundRect(x, y, w, h, 3).fill({ color: on ? 0x157a80 : hovered ? 0x2a4038 : 0x241c16 });
+    box.roundRect(x, y, w, h, 3).stroke({ width: 1, color: 0x3ed0c8 });
+    this.hud.addChild(box);
+    this.hud.addChild(text(label, x + w / 2, y + h / 2, Math.round(15 * this.layout.scale), on ? 0x0b0d12 : 0xf4efe4, 0.5, 0.5));
+    this.ui.push({ x, y, w, h, id });
+  }
+
+  private drawCheat(cssW: number, cssH: number): void {
+    const g = new Graphics();
+    g.rect(cssW - 360, 40, 340, cssH - 160).fill({ color: 0x0b0d12, alpha: 0.88 });
+    this.hud.addChild(g);
+    this.hud.addChild(text(this.data.strings.cheatTitle, cssW - 190, 58, 16, 0xe8b030, 0.5));
+    this.hud.addChild(text(this.data.strings.selectionHint, cssW - 344, 78, 12, 0xc5f6f0, 0));
+    const lines = this.data.commands.filter((command) => command.global || this.currentCard() && (this.data.keys.cards[this.currentCard()!] ?? []).includes(command.id));
+    lines.slice(0, 28).forEach((command, i) => {
+      const chord = (this.scheme === 'grid' ? command.defaults.grid : command.defaults.mnemonic)[0];
+      const label = `${command.label}  ${chord ? formatChord(chord) : ''}`;
+      this.hud.addChild(text(label, cssW - 344, 100 + i * 16, 12, 0xf4efe4, 0));
+    });
+  }
+
+  private drawDefeat(cssW: number, cssH: number, _now: number): void {
+    const g = new Graphics();
+    g.rect(0, 0, cssW, cssH).fill({ color: 0x0b0d12, alpha: 0.78 });
+    this.hud.addChild(g);
+    const secs = this.world.tickCount / this.world.data.sim.tickHz;
+    this.hud.addChild(text(this.data.strings.stakeLost, cssW / 2, cssH / 2 - 40, 32, 0xe03c38, 0.5, 0.5));
+    this.hud.addChild(text(`${this.data.strings.timeSurvived} ${formatClock(secs)}`, cssW / 2, cssH / 2, 16, 0xf4efe4, 0.5, 0.5));
+    this.hud.addChild(text(`${this.data.strings.wavesSurvived} ${this.world.wavesCleared}`, cssW / 2, cssH / 2 + 24, 16, 0xf4efe4, 0.5, 0.5));
+    this.hud.addChild(text(`${this.data.strings.burrsKilled} ${this.world.burrsKilled}`, cssW / 2, cssH / 2 + 48, 16, 0xf4efe4, 0.5, 0.5));
+    this.ui.push({ x: cssW / 2 - 70, y: cssH / 2 + 72, w: 140, h: 36, id: 'restart' });
+    const box = new Graphics();
+    box.roundRect(cssW / 2 - 70, cssH / 2 + 72, 140, 36, 3).fill({ color: 0x157a80 });
+    this.hud.addChild(box);
+    this.hud.addChild(text(this.data.strings.restart, cssW / 2, cssH / 2 + 66, 16, 0x0b0d12, 0.5, 0.5));
+  }
+
+  private drawDebug(now: number): void {
+    const lines = [
+      `fps ${this.fps.toFixed(0)}`,
+      `frame ${this.frameMs.toFixed(2)} ms`,
+      `tick ${this.lastTickMs.toFixed(2)} ms`,
+      `input ${this.inputLatency.toFixed(1)} ms`,
+      ...this.audio.log.slice(-6).map((entry) => `${((now - entry.at) / 1000).toFixed(1)} ${entry.id}`),
+    ];
+    lines.forEach((line, i) => this.hud.addChild(text(line, 8, (this.camera.pane.y || 32) + 8 + i * 14, 12, 0xc5f6f0, 0)));
+  }
+
+  private hitButton(x: number, y: number, w: number, h: number, id: string, _fn: () => void): void {
+    this.ui.push({ x, y, w, h, id });
+  }
+
+  private currentCard(): string | null {
+    if (this.buildMenu && this.activeKind === 'rigger') return 'build';
+    const kind = this.activeKind;
+    if (!kind) return null;
+    return this.data.keys.cards[kind] ? kind : null;
+  }
+
+  private bindInput(): void {
+    const canvas = this.app.canvas;
+    window.addEventListener('keydown', (event) => this.onKey(event, true));
+    window.addEventListener('keyup', (event) => this.onKey(event, false));
+    window.addEventListener('blur', () => {
+      this.focused = false;
+      this.held.clear();
+      this.keyPan.up = this.keyPan.down = this.keyPan.left = this.keyPan.right = false;
+    });
+    window.addEventListener('focus', () => {
+      this.focused = true;
+    });
+    canvas.addEventListener('contextmenu', (event) => event.preventDefault());
+    canvas.addEventListener('wheel', (event) => this.onWheel(event), { passive: false });
+    canvas.addEventListener('pointerdown', (event) => this.onPointerDown(event));
+    window.addEventListener('pointermove', (event) => this.onPointerMove(event));
+    window.addEventListener('pointerleave', () => {
+      this.pointer.inside = false;
+    });
+    window.addEventListener('pointerup', (event) => this.onPointerUp(event));
+    canvas.addEventListener('mousedown', (event) => {
+      if (event.button === 1) event.preventDefault();
+    });
+  }
+
+  private onKey(event: KeyboardEvent, down: boolean): void {
+    const key = normalizeKey(event);
+    const target = event.target as HTMLElement | null;
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+    if (key.repeat) return;
+    this.shift = key.shift;
+    if (!down) {
+      this.releaseKey(key);
+      return;
+    }
+    if (isReserved(this.data.keys.browserReserved, key)) return;
+    const cardIds = cardCommandIds(this.data, this.currentCard());
+    const cardHit = this.menu || this.targeting ? null : matchCommands(this.data.commands, key, this.scheme, cardIds);
+    const globalIds = new Set(this.data.commands.filter((command) => command.global).map((command) => command.id));
+    const globalHit = matchCommands(this.data.commands, key, this.scheme, globalIds);
+    const anyHit = matchCommands(this.data.commands, key, this.scheme);
+    const hit = cardHit ?? globalHit;
+    const prevent = this.data.keys.alwaysPrevent.includes(key.code) || anyHit !== null;
+    if (prevent) event.preventDefault();
+    if (this.menu) {
+      if (hit?.command.id === 'menu' || hit?.command.id === 'cancel') this.menu = false;
+      return;
+    }
+    if (this.targeting && (hit?.command.id === 'cancel' || key.code === this.data.commands.find((command) => command.id === 'cancel')?.defaults.mnemonic[0]?.key)) {
+      this.targeting = null;
+      return;
+    }
+    if (!hit) return;
+    this.held.add(hit.command.id);
+    this.audio.play('ui.button');
+    this.dispatchCommand(hit.command.id, hit.chord, key);
+  }
+
+  private releaseKey(key: NormalizedKey): void {
+    const hit = matchCommands(this.data.commands, key, this.scheme);
+    if (!hit) return;
+    this.held.delete(hit.command.id);
+    if (hit.command.id === 'camera-up') this.keyPan.up = false;
+    if (hit.command.id === 'camera-down') this.keyPan.down = false;
+    if (hit.command.id === 'camera-left') this.keyPan.left = false;
+    if (hit.command.id === 'camera-right') this.keyPan.right = false;
+  }
+
+  private dispatchCommand(id: string, chord: Chord, key: NormalizedKey): void {
+    this.shift = key.shift;
+    if (id === 'camera-up') this.keyPan.up = true;
+    else if (id === 'camera-down') this.keyPan.down = true;
+    else if (id === 'camera-left') this.keyPan.left = true;
+    else if (id === 'camera-right') this.keyPan.right = true;
+    else if (id === 'zoom-in') this.camera.zoomAt(this.pointer.x, this.pointer.y, 1);
+    else if (id === 'zoom-out') this.camera.zoomAt(this.pointer.x, this.pointer.y, -1);
+    else if (id === 'zoom-reset') this.camera.resetZoom();
+    else if (id === 'center-stake' && this.world.stake) this.camera.centerOn(this.world.stake.x, this.world.stake.y);
+    else if (id === 'center-selection') this.centerSelection();
+    else if (id === 'jump-alert' && this.world.hasAlert) this.camera.centerOn(this.world.lastAlertX, this.world.lastAlertY);
+    else if (id === 'cycle-type') this.cycleType();
+    else if (id === 'idle-rigger') this.cycleIdle();
+    else if (id === 'idle-riggers-all') this.selectIdle(true);
+    else if (id === 'select-carbines') this.selectAll('carbine');
+    else if (id === 'menu') this.menu = !this.menu;
+    else if (id === 'cheat-sheet') this.cheat = !this.cheat;
+    else if (id === 'debug-overlay') this.debug = !this.debug;
+    else if (id.startsWith('camera-recall-')) this.camera.recallSpot(Number(id.slice('camera-recall-'.length)) - 5);
+    else if (id.startsWith('camera-save-')) this.camera.saveSpot(Number(id.slice('camera-save-'.length)) - 5);
+    else if (id.startsWith('group-recall-')) this.recallGroup(Number(id.slice('group-recall-'.length)));
+    else if (id.startsWith('group-set-')) this.setGroup(Number(id.slice('group-set-'.length)), chord.steal === true || key.alt);
+    else if (id.startsWith('group-add-')) this.addGroup(Number(id.slice('group-add-'.length)));
+    else if (id === 'move') this.targeting = 'move';
+    else if (id === 'attack') this.targeting = 'attack';
+    else if (id === 'patrol') this.targeting = 'patrol';
+    else if (id === 'build') this.buildMenu = true;
+    else if (id === 'back') this.buildMenu = false;
+    else if (id === 'gather') this.targeting = 'gather';
+    else if (id === 'rally') this.targeting = 'rally';
+    else if (id === 'stop') this.orderUnits({ type: 'stop', x: 0, y: 0, targetId: 0, seamId: 0 });
+    else if (id === 'hold') this.orderUnits({ type: 'hold', x: 0, y: 0, targetId: 0, seamId: 0 });
+    else if (id === 'return') this.orderUnits({ type: 'return', x: this.world.stake?.x ?? 0, y: this.world.stake?.y ?? 0, targetId: 0, seamId: 0 });
+    else if (id === 'cancel') this.cancelSelection();
+    else if (id === 'train-rigger') this.train('rigger');
+    else if (id === 'train-carbine') this.train('carbine');
+    else if (id === 'train-gaff') this.train('gaff');
+    else if (id === 'flare') this.targeting = 'flare';
+    else if (id === 'brace') this.world.issueBrace(this.selected);
+    else if (id === 'build-billet') this.armBuild('billet');
+    else if (id === 'build-yard') this.armBuild('yard');
+    else if (id === 'build-range') this.armBuild('range');
+    else if (id === 'build-sconce') this.armBuild('sconce');
+    else if (id === 'build-wattle') this.targeting = 'wattle';
+    else if (id === 'repair') this.targeting = 'repair';
+    else if (id === 'build-gate') this.gateSelected();
+    else if (id === 'lock-gate') this.selected.forEach((gateId) => this.world.issueLock(gateId));
+    else if (id === 'upgrade-hail') this.upgradeSelected('hail');
+    else if (id === 'upgrade-lens') this.upgradeSelected('lens');
+    else if (id === 'upgrade-pitch') this.upgradeSelected('pitch');
+    else if (id === 'call-early') this.callEarly();
+  }
+
+  private onWheel(event: WheelEvent): void {
+    event.preventDefault();
+    const now = performance.now();
+    if (now < this.wheelLock) return;
+    this.wheelAcc += wheelDelta(event);
+    const step = this.data.view.wheelUnitsPerStep;
+    if (Math.abs(this.wheelAcc) >= step) {
+      this.camera.zoomAt(event.clientX, event.clientY, this.wheelAcc > 0 ? -1 : 1);
+      this.wheelAcc = 0;
+      this.wheelLock = now + this.data.view.wheelLockoutMs;
+    }
+  }
+
+  private onPointerDown(event: PointerEvent): void {
+    this.audio.unlock();
+    this.pointer.inside = true;
+    this.pointer.x = event.clientX;
+    this.pointer.y = event.clientY;
+    this.shift = event.shiftKey;
+    this.inputStamp = performance.now();
+    if (event.button === 1) {
+      this.middle = true;
+      this.pointer.sx = event.clientX;
+      this.pointer.sy = event.clientY;
+      this.pointer.dragged = false;
+      this.app.canvas.setPointerCapture(event.pointerId);
+      event.preventDefault();
+      return;
+    }
+    const ui = this.ui.find((rect) => this.inHud(event.clientX, event.clientY, rect));
+    if (event.button === 0 && ui) {
+      this.onUi(ui, event);
+      return;
+    }
+    if (event.button === 2) {
+      const pane = this.camera.pane;
+      const onMinimap = this.ui.some((rect) => rect.id === 'minimap' && this.inHud(event.clientX, event.clientY, rect));
+      if (!onMinimap && !pointIn(event.clientX, event.clientY, pane.x, pane.y, pane.w, pane.h)) return;
+      if (this.targeting) this.targeting = null;
+      this.rightClick(event);
+      return;
+    }
+    if (event.button === 0) {
+      if (this.menu) {
+        this.menu = false;
+        return;
+      }
+      const pane = this.camera.pane;
+      if (!pointIn(event.clientX, event.clientY, pane.x, pane.y, pane.w, pane.h)) return;
+      this.pointer.down = true;
+      this.pointer.button = 0;
+      this.pointer.sx = event.clientX;
+      this.pointer.sy = event.clientY;
+      this.pointer.dragged = false;
+      this.box = null;
+    }
+  }
+
+  private onPointerMove(event: PointerEvent): void {
+    const prevX = this.pointer.x;
+    const prevY = this.pointer.y;
+    this.pointer.inside = true;
+    this.pointer.x = event.clientX;
+    this.pointer.y = event.clientY;
+    this.shift = event.shiftKey;
+    if (this.miniDrag) {
+      const rect = this.ui.find((item) => item.id === 'minimap');
+      if (rect) this.camera.centerOn(this.minimapToWorld(event.clientX, event.clientY, rect).x, this.minimapToWorld(event.clientX, event.clientY, rect).y);
+      return;
+    }
+    if (this.middle) {
+      const dx = event.clientX - prevX;
+      const dy = event.clientY - prevY;
+      if (!this.pointer.dragged && Math.hypot(event.clientX - this.pointer.sx, event.clientY - this.pointer.sy) < this.data.view.middleGrabPx) return;
+      this.pointer.dragged = true;
+      this.camera.panPixels(-dx, -dy);
+      return;
+    }
+    if (!this.pointer.down) return;
+    const dist = Math.hypot(event.clientX - this.pointer.sx, event.clientY - this.pointer.sy);
+    if (dist > this.data.view.boxDragPx) {
+      this.pointer.dragged = true;
+      this.box = { x: this.pointer.sx, y: this.pointer.sy, x2: event.clientX, y2: event.clientY };
+    }
+  }
+
+  private onPointerUp(event: PointerEvent): void {
+    if (event.button === 1) {
+      this.middle = false;
+      this.pointer.dragged = false;
+      return;
+    }
+    this.miniDrag = false;
+    if (event.button !== 0 || !this.pointer.down) return;
+    this.pointer.down = false;
+    this.pressedCommand = '';
+    const dragged = this.pointer.dragged;
+    this.pointer.dragged = false;
+    const box = this.box;
+    this.box = null;
+    if (dragged && box) {
+      if (this.targeting === 'wattle') {
+        this.placeWattle(box);
+        this.targeting = null;
+        return;
+      }
+      this.boxSelect(box, event.shiftKey);
+      return;
+    }
+    if (this.targeting) {
+      this.leftTarget(event);
+      return;
+    }
+    this.leftSelect(event);
+  }
+
+  private onUi(rect: Rect, event: PointerEvent): void {
+    this.audio.play('ui.button');
+    if (rect.id === 'menu') this.menu = !this.menu;
+    else if (rect.id === 'resume') this.menu = false;
+    else if (rect.id === 'fullscreen') void this.fullscreen();
+    else if (rect.id === 'scheme') {
+      this.scheme = this.scheme === 'grid' ? 'mnemonic' : 'grid';
+      const current = localStorage.getItem('lantern-line-keys');
+      const parsed = current ? (JSON.parse(current) as { overrides?: object }) : {};
+      localStorage.setItem('lantern-line-keys', JSON.stringify({ ...parsed, scheme: this.scheme }));
+    } else if (rect.id === 'restart') this.restart();
+    else if (rect.id.startsWith('vol-')) {
+      const channel = rect.id.slice(4);
+      const ratio = Math.min(1, Math.max(0, (event.clientX - rect.x) / rect.w));
+      this.audio.setVolume(channel, ratio);
+    } else if (rect.id.startsWith('scale-')) this.setUiScale(Number(rect.id.slice('scale-'.length)));
+    else if (rect.id.startsWith('queue-')) {
+      const parts = rect.id.split('-');
+      this.world.issueCancel(Number(parts[2]), Number(parts[1]));
+    }
+    else if (rect.command) {
+      this.pressedCommand = rect.command;
+      this.dispatchCommand(rect.command, { match: 'char', key: '' }, normalizeKey(new KeyboardEvent('keydown', { shiftKey: event.shiftKey })));
+    }
+    else if (rect.id === 'minimap') {
+      this.miniDrag = event.button === 0 && this.targeting !== 'attack' && this.targeting !== 'move';
+      this.minimapPointer(event, event.button === 2);
+    }
+  }
+
+  private minimapPointer(event: PointerEvent, right: boolean): void {
+    const rect = this.ui.find((item) => item.id === 'minimap');
+    if (!rect) return;
+    const world = this.minimapToWorld(event.clientX, event.clientY, rect);
+    if (right || this.targeting === 'move') {
+      this.orderUnits({ type: 'move', x: world.x, y: world.y, targetId: 0, seamId: 0 }, this.shift);
+      this.mark(world.x, world.y);
+    } else if (this.targeting === 'attack') {
+      this.orderUnits({ type: 'attackMove', x: world.x, y: world.y, targetId: 0, seamId: 0 }, true);
+      this.targeting = null;
+      this.mark(world.x, world.y);
+    } else this.camera.centerOn(world.x, world.y);
+  }
+
+  private minimapToWorld(sx: number, sy: number, rect: Rect): { x: number; y: number } {
+    const bounds = mapIsoBounds(this.world.width, this.world.height, 0);
+    const ix = bounds.minX + ((sx - rect.x) / rect.w) * bounds.width;
+    const iy = bounds.minY + ((sy - rect.y) / rect.h) * bounds.height;
+    const a = ix / 32;
+    const b = iy / 16;
+    return { x: (b + a) / 2, y: (b - a) / 2 };
+  }
+
+  private leftSelect(event: PointerEvent): void {
+    const hit = this.pick(event.clientX, event.clientY);
+    const now = performance.now();
+    if (!hit) {
+      // Empty ground does nothing. The current selection stays.
+      const kept = keptIfEmpty(this.selected, []);
+      if (kept) this.setSelection(kept);
+      return;
+    }
+    if (event.shiftKey) {
+      this.toggle(hit.id);
+      return;
+    }
+    const same = this.lastClick.id === hit.id && now - this.lastClick.at < this.data.view.doubleTapMs;
+    this.lastClick = { id: hit.id, at: now };
+    if (same || event.ctrlKey || event.metaKey) this.selectVisible(hit.kind);
+    else this.setSelection([hit.id]);
+  }
+
+  private leftTarget(event: PointerEvent): void {
+    const world = this.camera.screenToWorld(event.clientX, event.clientY);
+    const hit = this.pick(event.clientX, event.clientY);
+    const queue = event.shiftKey;
+    if (this.targeting === 'build') {
+      this.world.issueBuild(this.buildId, [{ x: Math.floor(world.x), y: Math.floor(world.y) }]);
+      this.audio.play('ui.order_tick');
+    } else if (this.targeting === 'wattle') {
+      this.world.issueBuild('wattle', [{ x: Math.floor(world.x), y: Math.floor(world.y) }]);
+      this.audio.play('ui.order_tick');
+    } else if (this.targeting === 'flare') {
+      this.world.issueFlare(world.x, world.y);
+      this.audio.play('ui.order_tick');
+    } else if (this.targeting === 'repair' && hit) {
+      this.orderUnits({ type: 'repair', x: hit.x, y: hit.y, targetId: hit.id, seamId: 0 }, queue);
+    } else if (this.targeting === 'rally') {
+      this.world.issueRally(world.x, world.y, hit?.kind === 'seam' ? hit.id : 0);
+      this.audio.play('ui.order_tick');
+      this.mark(world.x, world.y);
+    } else if (this.targeting === 'attack') {
+      this.orderUnits({ type: 'attackMove', x: world.x, y: world.y, targetId: 0, seamId: 0 }, queue);
+      this.mark(world.x, world.y);
+    } else if (this.targeting === 'patrol') {
+      this.orderUnits({ type: 'patrol', x: world.x, y: world.y, targetId: 0, seamId: 0 }, queue);
+      this.mark(world.x, world.y);
+    } else if (this.targeting === 'gather' && hit && this.data.resources.nodes.includes(hit.kind)) {
+      this.orderUnits({ type: 'gather', x: hit.x, y: hit.y, targetId: 0, seamId: hit.id }, queue);
+      this.mark(hit.x, hit.y);
+    } else if (hit && hit.team === 'bug') {
+      const shooter = this.selected.map((id) => this.world.byId(id)).find((entity) => entity && !entity.dead);
+      if (shooter && !this.world.sees(shooter, hit)) {
+        this.banner = { text: this.data.strings.noVision, until: performance.now() + 1200 };
+        this.audio.play('ui.error');
+      } else this.orderUnits({ type: 'attack', x: hit.x, y: hit.y, targetId: hit.id, seamId: 0 }, queue);
+    } else {
+      this.orderUnits({ type: 'move', x: world.x, y: world.y, targetId: 0, seamId: 0 }, queue);
+      this.mark(world.x, world.y);
+    }
+    this.targeting = null;
+  }
+
+  private rightClick(event: PointerEvent): void {
+    const minimap = this.ui.find((rect) => rect.id === 'minimap' && this.inHud(event.clientX, event.clientY, rect));
+    if (minimap) {
+      this.minimapPointer(event, true);
+      return;
+    }
+    if (this.onlyStakeSelected()) {
+      const world = this.camera.screenToWorld(event.clientX, event.clientY);
+      const hit = this.pick(event.clientX, event.clientY);
+      this.world.issueRally(hit?.kind === 'seam' ? hit.x : world.x, hit?.kind === 'seam' ? hit.y : world.y, hit?.kind === 'seam' ? hit.id : 0);
+      this.audio.play('ui.order_tick');
+      this.mark(world.x, world.y);
+      return;
+    }
+    const world = this.camera.screenToWorld(event.clientX, event.clientY);
+    const hit = this.pick(event.clientX, event.clientY);
+    const queue = event.shiftKey;
+    const action = rightClickAction(hit, this.data.resources.nodes);
+    if (action === 'attack' && hit) this.orderUnits({ type: 'attack', x: hit.x, y: hit.y, targetId: hit.id, seamId: 0 }, queue);
+    else if (action === 'gather' && hit) {
+      this.orderUnits({ type: 'gather', x: hit.x, y: hit.y, targetId: 0, seamId: hit.id }, queue);
+      this.mark(hit.x, hit.y);
+    } else if (action === 'return' && hit) {
+      this.orderUnits({ type: 'return', x: hit.x, y: hit.y, targetId: 0, seamId: 0 }, queue);
+      this.mark(hit.x, hit.y);
+    } else {
+      this.orderUnits({ type: 'move', x: world.x, y: world.y, targetId: 0, seamId: 0 }, queue);
+      this.mark(world.x, world.y);
+    }
+  }
+
+  private placeWattle(box: { x: number; y: number; x2: number; y2: number }): void {
+    const from = this.camera.screenToWorld(box.x, box.y);
+    const to = this.camera.screenToWorld(box.x2, box.y2);
+    this.world.issueBuild('wattle', lineTiles(from.x, from.y, to.x, to.y));
+    this.audio.play('ui.order_tick');
+  }
+
+  private orderUnits(order: Order, queue = this.shift): void {
+    const ids = this.selected.filter((id) => {
+      const entity = this.world.byId(id);
+      return entity && !entity.dead && entity.team === 'player' && (entity.kind === 'rigger' || entity.kind === 'carbine' || entity.kind === 'gaff');
+    });
+    if (ids.length === 0) {
+      this.audio.play('ui.error');
+      return;
+    }
+    this.world.issueOrder(ids, { ...order, queue });
+    const now = performance.now();
+    for (const id of ids) this.pulses.set(id, now + this.data.view.orderPulseMs);
+    this.audio.play('ui.order_tick');
+  }
+
+  /** Why a command button is grey. An empty string means the player can use it. */
+  private buttonReason(id: string): string {
+    const ready = (kind: Entity['kind']) => this.world.entities.some((entity) => !entity.dead && entity.kind === kind && entity.operational);
+    const unfinished = (kind: Entity['kind']) => this.world.entities.some((entity) => !entity.dead && entity.kind === kind && !entity.operational);
+    if (id === 'build-yard' && (!this.world.stake || this.world.stake.dead)) return this.data.strings.requiresStake;
+    if ((id === 'build-range' || id === 'build-sconce') && !ready('yard')) return this.data.strings.requiresYard;
+    if (id === 'train-gaff' && !ready('yard')) return unfinished('yard') ? this.data.strings.stillBuilding : this.data.strings.requiresYard;
+    if (id === 'train-carbine' && !ready('range')) return unfinished('range') ? this.data.strings.stillBuilding : this.data.strings.requiresRange;
+    if (id.startsWith('upgrade-')) {
+      const sconce = this.selected.map((sid) => this.world.byId(sid)).find((entity) => entity && entity.kind === 'sconce' && !entity.dead);
+      if (sconce && sconce.constructLeft > 0) return this.data.strings.stillBuilding;
+      if (sconce?.pathName) return this.data.strings.alreadyChosen;
+    }
+    const bill = this.billFor(id);
+    if (!bill) return '';
+    if (bill.s > 0 && this.world.previewSinter() < bill.s) return this.data.strings.notEnoughSinter;
+    if (bill.d > 0 && this.world.sedge < bill.d) return this.data.strings.notEnoughSedge;
+    if (bill.n > 0 && this.world.naphtha < bill.n) return this.data.strings.notEnoughNaphtha;
+    if (bill.supply > 0 && bill.s > 0 && (id.startsWith('train-'))) {
+      const queued = this.world.production.length + this.world.entities.reduce((sum, entity) => sum + entity.queue.length, 0);
+      if (this.world.supplyUsed() + queued >= this.world.supplyCap()) return this.data.strings.supplyBlocked;
+    }
+    return '';
+  }
+
+  private train(unit: string): void {
+    const count = this.shift ? 5 : 1;
+    const ready = (kind: Entity['kind']) => this.world.entities.find((entity) => !entity.dead && entity.kind === kind && entity.operational);
+    const hostKind = unit === 'gaff' ? 'yard' : unit === 'carbine' ? 'range' : null;
+    if (hostKind) {
+      const selected = this.selected
+        .map((id) => this.world.byId(id))
+        .find((entity) => entity && !entity.dead && entity.kind === hostKind && entity.operational);
+      const host = selected ?? ready(hostKind);
+      if (!host) {
+        const pending = this.world.entities.some((entity) => !entity.dead && entity.kind === hostKind && !entity.operational);
+        const missing = hostKind === 'yard' ? this.data.strings.requiresYard : this.data.strings.requiresRange;
+        this.banner = { text: pending ? this.data.strings.stillBuilding : missing, until: performance.now() + 2200 };
+        return;
+      }
+      this.world.issueTrain(unit, count, host.id);
+    } else this.world.issueTrain(unit, count, 0);
+    this.audio.play('ui.button');
+  }
+
+  private armBuild(id: string): void {
+    const reason = this.buttonReason(`build-${id}`);
+    if (reason) {
+      this.banner = { text: reason, until: performance.now() + 2200 };
+      return;
+    }
+    this.buildId = id;
+    this.targeting = 'build';
+    this.banner = { text: this.data.strings.placeHint, until: performance.now() + 2200 };
+  }
+
+  /** Cost, time, and the one-line description. Numbers come from the data files. */
+  private billFor(id: string): Bill | null {
+    const trains = [
+      ...this.data.stake.trains,
+      ...Object.values(this.data.structures).flatMap((structure) => structure.trains ?? []),
+    ];
+    const train = trains.find((entry) => entry.command === id);
+    if (train) {
+      const unit = this.data.units[train.unit];
+      return {
+        s: train.cost, d: 0, n: 0, time: train.time,
+        supply: unit?.supply ?? 1, grants: 0, requires: '',
+        blurb: this.data.blurbs[train.unit] ?? '',
+      };
+    }
+    if (id.startsWith('build-')) {
+      const def = this.data.structures[id.slice('build-'.length)];
+      if (!def) return null;
+      const kind = id.slice('build-'.length);
+      return {
+        s: def.costS, d: def.costD, n: def.costN, time: def.time,
+        supply: 0, grants: def.supplyProvided, requires: def.requires,
+        blurb: this.data.blurbs[kind] ?? '',
+      };
+    }
+    if (id.startsWith('upgrade-')) {
+      const path = id.slice('upgrade-'.length);
+      const def = this.data.structures.sconce?.paths?.[path];
+      if (!def) return null;
+      return {
+        s: def.costS, d: def.costD, n: def.costN, time: def.time,
+        supply: 0, grants: 0, requires: '',
+        blurb: this.data.blurbs[path] ?? '',
+      };
+    }
+    if (id === 'flare') return { s: 0, d: 0, n: 0, time: 0, supply: 0, grants: 0, requires: '', blurb: this.data.blurbs.flare };
+    return null;
+  }
+
+  private tipLines(label: string, key: string, bill: Bill | null, fallback: string, reason: string): { text: string; color: number }[] {
+    const lines: { text: string; color: number }[] = [
+      { text: label, color: 0xf4efe4 },
+      { text: key, color: 0xe8b030 },
+    ];
+    if (bill) {
+      const costs: string[] = [];
+      if (bill.s > 0) costs.push(`${bill.s} ${this.data.strings.sinter}`);
+      if (bill.d > 0) costs.push(`${bill.d} ${this.data.strings.sedge}`);
+      if (bill.n > 0) costs.push(`${bill.n} ${this.data.strings.naphtha}`);
+      if (costs.length) lines.push({ text: costs.join('   '), color: 0xfff4c8 });
+      if (bill.supply > 0) lines.push({ text: `${this.data.strings.supply} ${bill.supply}`, color: 0xc9d4dc });
+      if (bill.grants > 0) lines.push({ text: `${this.data.strings.supply} +${bill.grants}`, color: 0xc9d4dc });
+      if (bill.time > 0) lines.push({ text: `${(bill.time / this.world.data.sim.tickHz).toFixed(1)}s`, color: 0xc9d4dc });
+      if (bill.requires === 'stake' && reason !== this.data.strings.requiresStake) lines.push({ text: this.data.strings.requiresStake, color: 0xc9d4dc });
+      if (bill.requires === 'yard' && reason !== this.data.strings.requiresYard) lines.push({ text: this.data.strings.requiresYard, color: 0xc9d4dc });
+    }
+    lines.push({ text: bill?.blurb || fallback, color: 0xf4efe4 });
+    if (reason) lines.push({ text: reason, color: 0xe03c38 });
+    return lines;
+  }
+
+  private drawTip(cssW: number, cssH: number): void {
+    if (this.tip.length === 0) return;
+    const { scale, edge } = this.layout;
+    const font = Math.round(13 * scale);
+    const width = Math.round(280 * scale);
+    const pad = Math.round(8 * scale);
+    const height = this.tip.length * (font + 4) + pad * 2;
+    const px = this.pointer.x - this.hud.position.x;
+    const py = this.pointer.y - this.hud.position.y;
+    let x = px + 16;
+    let y = py - height - 12;
+    if (x + width > cssW - edge) x = cssW - edge - width;
+    if (x < edge) x = edge;
+    if (y < edge) y = py + 16;
+    if (y + height > cssH - edge) y = cssH - edge - height;
+    const g = new Graphics();
+    g.roundRect(x, y, width, height, 4).fill({ color: 0x16130f, alpha: 0.96 });
+    g.roundRect(x, y, width, height, 4).stroke({ width: 1, color: 0x3ed0c8 });
+    this.hud.addChild(g);
+    this.tip.forEach((line, i) => {
+      this.hud.addChild(text(line.text, x + pad, y + pad + i * (font + 4), font, line.color, 0, 0));
+    });
+  }
+
+  /** 0 at the start of a job, 1 when it finishes. Null when nothing is in progress. */
+  private workRatio(entity: Entity): number | null {
+    if (entity.constructTotal > 0 && entity.constructLeft > 0) return 1 - entity.constructLeft / entity.constructTotal;
+    const queue = entity.kind === 'stake' ? this.world.production : entity.queue;
+    if (queue.length > 0 && queue[0].total > 0) return 1 - queue[0].remaining / queue[0].total;
+    const repairing = this.world.entities.some((unit) => !unit.dead && unit.job === 'repair' && unit.seamId === entity.id);
+    if (repairing && entity.maxHp > 0 && entity.hp < entity.maxHp) return entity.hp / entity.maxHp;
+    return null;
+  }
+
+  /** Grab hand over a resource when Riggers are selected. */
+  private updateCursor(): void {
+    const riggers = this.selected.some((id) => {
+      const entity = this.world.byId(id);
+      return !!entity && !entity.dead && entity.kind === 'rigger';
+    });
+    const hit = this.pointer.inside ? this.pick(this.pointer.x, this.pointer.y) : null;
+    const gather = riggers && !!hit && !hit.dead && this.data.resources.nodes.includes(hit.kind);
+    this.app.canvas.style.cursor = gather ? 'grab' : 'default';
+  }
+
+  private inHud(px: number, py: number, rect: Rect): boolean {
+    return pointIn(px - this.hud.position.x, py - this.hud.position.y, rect.x, rect.y, rect.w, rect.h);
+  }
+
+  private setUiScale(scale: number): void {
+    if (!this.data.view.uiScales.includes(scale)) return;
+    this.uiScale = scale;
+    localStorage.setItem('lantern-line-ui-scale', String(scale));
+    this.resize();
+  }
+
+  private gateSelected(): void {
+    for (const id of this.selected) this.world.issueGate(id);
+  }
+
+  private upgradeSelected(path: string): void {
+    const reason = this.buttonReason(`upgrade-${path}`);
+    if (reason) {
+      this.banner = { text: reason, until: performance.now() + 2200 };
+      return;
+    }
+    for (const id of this.selected) this.world.issueUpgrade(id, path);
+  }
+
+  private callEarly(): void {
+    const now = performance.now();
+    if (now - this.callTap < 450) {
+      this.world.issueCallEarly();
+      this.callTap = 0;
+      this.audio.play('ui.order_tick');
+    } else {
+      this.callTap = now;
+    }
+  }
+
+  private cancelSelection(): void {
+    const building = this.selected.map((id) => this.world.byId(id)).find((entity) => entity && entity.constructLeft > 0);
+    if (building) {
+      this.world.issueCancelBuild(building.id);
+      return;
+    }
+    const host = this.selected.map((id) => this.world.byId(id)).find((entity) => entity && entity.structure);
+    this.world.issueCancel(undefined, host?.kind === 'stake' ? 0 : host?.id ?? 0);
+  }
+
+  private boxSelect(box: { x: number; y: number; x2: number; y2: number }, additive: boolean): void {
+    const rect = { x: Math.min(box.x, box.x2), y: Math.min(box.y, box.y2), w: Math.abs(box.x2 - box.x), h: Math.abs(box.y2 - box.y) };
+    const units = this.world.entities.filter((entity) => {
+      if (entity.dead || entity.team !== 'player' || entity.structure) return false;
+      if (entity.kind !== 'rigger' && entity.kind !== 'carbine' && entity.kind !== 'gaff') return false;
+      const p = this.camera.worldToScreen(entity.x, entity.y);
+      const radii = ellipseRadii(entity.radius);
+      return ellipseHits(p.x, p.y, radii.a * this.camera.zoom, radii.b * this.camera.zoom, rect);
+    });
+    let picked = units;
+    if (units.some((entity) => entity.kind === 'carbine')) picked = units.filter((entity) => entity.kind === 'carbine');
+    if (picked.length === 0) {
+      const stake = this.world.stake;
+      if (stake) {
+        const p = this.camera.worldToScreen(stake.x, stake.y);
+        const radii = ellipseRadii(stake.radius);
+        if (ellipseHits(p.x, p.y, radii.a * this.camera.zoom, radii.b * this.camera.zoom, rect)) {
+          this.setSelection([stake.id]);
+          return;
+        }
+      }
+      const kept = keptIfEmpty(this.selected, []);
+      if (kept) this.setSelection(kept);
+      return;
+    }
+    const ids = picked.map((entity) => entity.id);
+    this.setSelection(additive ? unique([...this.selected, ...ids]) : ids);
+  }
+
+  private pick(sx: number, sy: number): Entity | null {
+    let best: Entity | null = null;
+    let bestScore = -1;
+    for (const entity of this.world.entities) {
+      if (!this.visibleEntity(entity) || (entity.dead && entity.kind !== 'stake')) continue;
+      const rect = this.hitRect(entity);
+      if (!pointIn(sx, sy, rect.x, rect.y, rect.w, rect.h)) continue;
+      const score = priority(entity) * 100000 + worldToIso(entity.x, entity.y).y;
+      if (score > bestScore) {
+        bestScore = score;
+        best = entity;
+      }
+    }
+    return best;
+  }
+
+  private hitRect(entity: Entity): Rect {
+    const id = spriteId(entity);
+    const metrics = this.library.metrics(id);
+    const p = this.camera.worldToScreen(entity.x, entity.y);
+    const zoom = this.camera.zoom;
+    const sw = metrics.cell[0] * zoom;
+    const sh = metrics.cell[1] * zoom;
+    const ax = metrics.pivot[0] / metrics.cell[0];
+    const ay = metrics.pivot[1] / metrics.cell[1];
+    let x = p.x - ax * sw - this.data.view.selectionPadPx;
+    let y = p.y - ay * sh - this.data.view.selectionPadPx;
+    let w = sw + this.data.view.selectionPadPx * 2;
+    let h = sh + this.data.view.selectionPadPx * 2;
+    if (w < this.data.view.selectionMinPx) {
+      x -= (this.data.view.selectionMinPx - w) / 2;
+      w = this.data.view.selectionMinPx;
+    }
+    if (h < this.data.view.selectionMinPx) {
+      y -= (this.data.view.selectionMinPx - h) / 2;
+      h = this.data.view.selectionMinPx;
+    }
+    return { x, y, w, h, id: '' };
+  }
+
+  private setSelection(ids: number[]): void {
+    const changed = ids.join(',') !== this.selected.join(',');
+    this.selected = ids;
+    const kinds = unique(ids.map((id) => this.world.byId(id)?.kind).filter((kind): kind is Entity['kind'] => !!kind));
+    if (!this.activeKind || !kinds.includes(this.activeKind)) this.activeKind = kinds[0] ?? null;
+    if (this.activeKind !== 'rigger') this.buildMenu = false;
+    if (changed) this.audio.play('ui.select');
+  }
+
+  private toggle(id: number): void {
+    if (this.selected.includes(id)) this.setSelection(this.selected.filter((item) => item !== id));
+    else this.setSelection([...this.selected, id]);
+  }
+
+  private selectVisible(kind: Entity['kind']): void {
+    const ids = this.world.entities.filter((entity) => entity.kind === kind && !entity.dead && this.onScreen(entity)).map((entity) => entity.id);
+    this.setSelection(ids);
+  }
+
+  private selectAll(kind: Entity['kind']): void {
+    this.setSelection(this.world.entities.filter((entity) => entity.kind === kind && !entity.dead && entity.team === 'player').map((entity) => entity.id));
+  }
+
+  private selectIdle(all: boolean): void {
+    const idle = this.world.entities.filter((entity) => entity.kind === 'rigger' && !entity.dead && entity.job === 'none' && entity.orders.length === 0 && !entity.hold);
+    if (all) this.setSelection(idle.map((entity) => entity.id));
+    else this.cycleIdle();
+  }
+
+  private cycleIdle(): void {
+    const idle = this.world.entities.filter((entity) => entity.kind === 'rigger' && !entity.dead && entity.job === 'none' && entity.orders.length === 0 && !entity.hold);
+    if (idle.length === 0) return;
+    const current = idle.findIndex((entity) => this.selected.length === 1 && this.selected[0] === entity.id);
+    const next = idle[(current + 1) % idle.length];
+    this.setSelection([next.id]);
+    this.camera.centerOn(next.x, next.y);
+  }
+
+  private cycleType(): void {
+    const kinds = unique(this.selected.map((id) => this.world.byId(id)?.kind).filter((kind): kind is Entity['kind'] => kind === 'rigger' || kind === 'carbine'));
+    if (kinds.length < 2 || !this.activeKind) return;
+    const index = kinds.indexOf(this.activeKind);
+    this.activeKind = kinds[(index + 1) % kinds.length] ?? null;
+  }
+
+  private centerSelection(): void {
+    const entities = this.selected.map((id) => this.world.byId(id)).filter((entity): entity is Entity => !!entity && !entity.dead);
+    if (entities.length === 0) return;
+    const x = entities.reduce((sum, entity) => sum + entity.x, 0) / entities.length;
+    const y = entities.reduce((sum, entity) => sum + entity.y, 0) / entities.length;
+    this.camera.centerOn(x, y);
+  }
+
+  private setGroup(n: number, steal: boolean): void {
+    if (steal) {
+      for (let i = 1; i < this.groups.length; i++) this.groups[i] = this.groups[i].filter((id) => !this.selected.includes(id));
+    } else if (!localStorage.getItem(GROUP_HINT)) {
+      localStorage.setItem(GROUP_HINT, '1');
+      this.hintUntil = performance.now() + 6000;
+    }
+    this.groups[n] = this.selected.slice();
+    this.audio.play('ui.button');
+  }
+
+  private addGroup(n: number): void {
+    this.groups[n] = unique([...this.groups[n], ...this.selected]);
+  }
+
+  private recallGroup(n: number): void {
+    const ids = this.groups[n].filter((id) => {
+      const entity = this.world.byId(id);
+      return entity && !entity.dead;
+    });
+    this.groups[n] = ids;
+    if (ids.length === 0) return;
+    this.setSelection(ids);
+    const now = performance.now();
+    if (this.lastGroup.n === n && now - this.lastGroup.at < this.data.view.doubleTapMs) this.centerSelection();
+    this.lastGroup = { n, at: now };
+  }
+
+  private onScreen(entity: Entity): boolean {
+    const p = this.camera.worldToScreen(entity.x, entity.y);
+    const pane = this.camera.pane;
+    return p.x >= pane.x && p.y >= pane.y && p.x <= pane.x + pane.w && p.y <= pane.y + pane.h;
+  }
+
+  private onlyStakeSelected(): boolean {
+    return this.selected.length > 0 && this.selected.every((id) => this.world.byId(id)?.kind === 'stake');
+  }
+
+  private mark(x: number, y: number): void {
+    this.markers.push({ x, y, at: performance.now() });
+    this.audio.play('ui.move_marker');
+  }
+
+  private restart(): void {
+    this.world = new World(this.data, { seed: this.boot.seed, dummies: this.boot.dummies, enableSpawner: true });
+    this.selected = [];
+    this.activeKind = null;
+    this.gridVersion = -1;
+    if (this.fogCtx && this.fogCanvas) this.fogCtx.clearRect(0, 0, this.fogCanvas.width, this.fogCanvas.height);
+    this.fogSeen.fill(255);
+    this.fogSprite.texture?.source?.update();
+    this.menu = false;
+    const stake = this.world.stake;
+    if (stake) this.camera.centerOn(stake.x, stake.y);
+  }
+
+  private async fullscreen(): Promise<void> {
+    const node = this.root as HTMLElement & { requestFullscreen?: () => Promise<void> };
+    await node.requestFullscreen?.();
+    const keyboard = (navigator as Navigator & { keyboard?: { lock?: () => Promise<void> } }).keyboard;
+    try {
+      await keyboard?.lock?.();
+    } catch {
+      /* some browsers refuse the lock outside a gesture they like */
+    }
+  }
+}
+
+function tilePoly(tx: number, ty: number, lift: number, ox: number, oy: number): { x: number; y: number }[] {
+  return [worldToIso(tx, ty), worldToIso(tx + 1, ty), worldToIso(tx + 1, ty + 1), worldToIso(tx, ty + 1)].map((p) => ({
+    x: p.x + ox,
+    y: p.y + oy - lift,
+  }));
+}
+
+function fillPoly(ctx: CanvasRenderingContext2D, pts: { x: number; y: number }[], color: string): void {
+  const cx = pts.reduce((sum, p) => sum + p.x, 0) / pts.length;
+  const cy = pts.reduce((sum, p) => sum + p.y, 0) / pts.length;
+  const grow = 0.8;
+  ctx.beginPath();
+  pts.forEach((p, i) => {
+    const dx = p.x - cx;
+    const dy = p.y - cy;
+    const len = Math.hypot(dx, dy) || 1;
+    const x = p.x + (dx / len) * grow;
+    const y = p.y + (dy / len) * grow;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  });
+  ctx.closePath();
+  ctx.fillStyle = color;
+  ctx.fill();
+}
+
+function dashEllipse(g: Graphics, x: number, y: number, a: number, b: number, width: number, color: number): void {
+  const steps = 48;
+  for (let i = 0; i < steps; i += 2) {
+    const t0 = (i / steps) * Math.PI * 2;
+    const t1 = ((i + 1) / steps) * Math.PI * 2;
+    g.moveTo(x + Math.cos(t0) * a, y + Math.sin(t0) * b);
+    g.lineTo(x + Math.cos(t1) * a, y + Math.sin(t1) * b);
+  }
+  g.stroke({ width, color });
+}
+
+function text(value: string, x: number, y: number, size: number, color: number, ax = 0, ay = 0): Text {
+  const node = new Text({
+    text: value,
+    resolution: Math.max(2, window.devicePixelRatio || 1),
+    style: { fontFamily: 'Segoe UI, Tahoma, sans-serif', fontSize: Math.max(8, Math.round(size)), fill: color },
+  });
+  node.anchor.set(ax, ay);
+  node.position.set(Math.round(x), Math.round(y));
+  node.roundPixels = true;
+  return node;
+}
+
+function readUiScale(): number {
+  const raw = localStorage.getItem('lantern-line-ui-scale');
+  if (raw === '1' || raw === '1.25' || raw === '1.5') return Number(raw);
+  return 1.25;
+}
+
+function formatClock(seconds: number): string {
+  const whole = Math.max(0, Math.floor(seconds));
+  const mins = Math.floor(whole / 60);
+  const secs = whole % 60;
+  return `${mins}:${secs.toString().padStart(2, '0')}`;
+}
+
+function pointIn(px: number, py: number, x: number, y: number, w: number, h: number): boolean {
+  return px >= x && py >= y && px <= x + w && py <= y + h;
+}
+
+function ellipseHits(cx: number, cy: number, a: number, b: number, rect: { x: number; y: number; w: number; h: number }): boolean {
+  const x = Math.max(rect.x, Math.min(cx, rect.x + rect.w));
+  const y = Math.max(rect.y, Math.min(cy, rect.y + rect.h));
+  const dx = a <= 0 ? 0 : (x - cx) / a;
+  const dy = b <= 0 ? 0 : (y - cy) / b;
+  return dx * dx + dy * dy <= 1;
+}
+
+function lineTiles(x1: number, y1: number, x2: number, y2: number): { x: number; y: number }[] {
+  const a = { x: Math.floor(x1), y: Math.floor(y1) };
+  const b = { x: Math.floor(x2), y: Math.floor(y2) };
+  const tiles: { x: number; y: number }[] = [];
+  const steps = Math.max(Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+  for (let i = 0; i <= steps; i++) {
+    const t = steps === 0 ? 0 : i / steps;
+    tiles.push({ x: Math.round(a.x + (b.x - a.x) * t), y: Math.round(a.y + (b.y - a.y) * t) });
+  }
+  return tiles;
+}
+
+function unique<T>(items: T[]): T[] {
+  return [...new Set(items)];
+}
+
+function priority(entity: Entity): number {
+  if (entity.kind === 'carbine' || entity.kind === 'burr') return 3;
+  if (entity.kind === 'rigger') return 2;
+  if (entity.kind === 'stake') return 1;
+  return 0;
+}
+
+function spriteId(entity: Entity): string {
+  if (entity.sprite) return entity.sprite;
+  if (entity.kind === 'seam') return 'node_sinter_seam';
+  if (entity.kind === 'burr') return 'bug_burr';
+  if (entity.kind === 'thicket') return 'node_sedge';
+  return entity.kind;
+}
+
+function facingName(angle: number): string {
+  const names = ['e', 'se', 's', 'sw', 'w', 'nw', 'n', 'ne'];
+  let oct = Math.round(angle / (Math.PI / 4));
+  oct = ((oct % 8) + 8) % 8;
+  return names[oct];
+}
+
+function statLines(entity: Entity, data: GameData): string[] {
+  if (entity.kind === 'thicket') return [`${entity.seamAmount} ${data.strings.sedge}`];
+  if (entity.kind === 'seam') return [`${entity.seamAmount} ${data.strings.sinter}`];
+  if (entity.kind === 'stake') return [`Sight ${data.stake.sight}`, `Flare ${data.phase2.flare.charges}`];
+  if (entity.braced) return ['Brace on'];
+  if (entity.kind === 'gaff') return [`${entity.damage} dmg`, `Reach ${entity.range}`, `Brace (B)`];
+  const def = data.units[entity.kind];
+  if (!def) return [];
+  return [`${def.damage} dmg / ${def.cooldown} ticks`, `Range ${def.range}`, `Speed ${def.speed}`, `Sight ${def.sight}`];
+}
+
+function paintMinimap(canvas: HTMLCanvasElement, world: World, data: GameData): void {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const bounds = mapIsoBounds(world.width, world.height, 0);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = data.view.colors.unexplored;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  const px = (wx: number, wy: number) => {
+    const iso = worldToIso(wx, wy);
+    return { x: ((iso.x - bounds.minX) / bounds.width) * canvas.width, y: ((iso.y - bounds.minY) / bounds.height) * canvas.height };
+  };
+  for (let y = 0; y < world.height; y++) {
+    for (let x = 0; x < world.width; x++) {
+      const fog = world.fog[y * world.width + x];
+      if (fog === 0) continue;
+      const p = px(x + 0.5, y + 0.5);
+      const elev = world.elevation[y * world.width + x];
+      ctx.fillStyle = fog === 1 ? '#3a342c' : elev ? '#4E5A64' : '#7A6A40';
+      ctx.fillRect(p.x, p.y, 2, 1);
+    }
+  }
+  for (const entity of world.entities) {
+    if (entity.dead && entity.kind !== 'stake') continue;
+    const tx = Math.floor(entity.x);
+    const ty = Math.floor(entity.y);
+    const fog = world.fog[ty * world.width + tx] ?? 0;
+    if (entity.kind === 'seam' && fog !== 0 && entity.seamAmount > 0) {
+      const p = px(entity.x, entity.y);
+      ctx.fillStyle = '#12161C';
+      ctx.fillRect(p.x - 2, p.y - 2, 4, 4);
+      ctx.strokeStyle = '#C9D4DC';
+      ctx.strokeRect(p.x - 2, p.y - 2, 4, 4);
+    } else if (entity.kind === 'stake' && fog !== 0) {
+      const p = px(entity.x, entity.y);
+      ctx.fillStyle = '#157A80';
+      ctx.fillRect(p.x - 2, p.y - 2, 5, 5);
+      ctx.fillStyle = '#FFF6DC';
+      ctx.fillRect(p.x, p.y, 1, 1);
+    } else if (fog === 2 && entity.team === 'player' && !entity.dead) {
+      const p = px(entity.x, entity.y);
+      ctx.fillStyle = '#3ED0C8';
+      ctx.fillRect(p.x, p.y, 2, 2);
+    } else if (fog === 2 && entity.team === 'bug' && !entity.dead) {
+      const p = px(entity.x, entity.y);
+      ctx.fillStyle = '#C47A9A';
+      ctx.fillRect(p.x, p.y, 2, 2);
+    }
+  }
+}

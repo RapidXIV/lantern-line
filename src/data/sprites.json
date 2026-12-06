@@ -1,0 +1,62 @@
+{
+  "rigger": {
+    "kind": "unit",
+    "cell": [24, 32],
+    "pivot": [12, 28],
+    "facings": ["s", "se", "e", "ne", "n"],
+    "mirror": { "sw": "se", "w": "e", "nw": "ne" },
+    "anims": {
+      "idle": { "frames": 2, "fps": 4, "loop": true },
+      "move": { "frames": 4, "fps": 10, "loop": true },
+      "mine": { "frames": 4, "fps": 8, "loop": true },
+      "attack": { "frames": 3, "fps": 12, "loop": true },
+      "death": { "frames": 3, "fps": 10, "loop": false }
+    }
+  },
+  "carbine": {
+    "kind": "unit",
+    "cell": [32, 40],
+    "pivot": [16, 36],
+    "facings": ["s", "se", "e", "ne", "n"],
+    "mirror": { "sw": "se", "w": "e", "nw": "ne" },
+    "anims": {
+      "idle": { "frames": 2, "fps": 4, "loop": true },
+      "move": { "frames": 6, "fps": 12, "loop": true },
+      "attack": { "frames": 4, "fps": 12, "loop": true },
+      "death": { "frames": 4, "fps": 10, "loop": false }
+    }
+  },
+  "burr": {
+    "kind": "unit",
+    "cell": [16, 20],
+    "pivot": [8, 17],
+    "facings": ["s", "se", "e", "ne", "n"],
+    "mirror": { "sw": "se", "w": "e", "nw": "ne" },
+    "anims": {
+      "idle": { "frames": 2, "fps": 6, "loop": true },
+      "move": { "frames": 4, "fps": 14, "loop": true },
+      "attack": { "frames": 3, "fps": 14, "loop": true },
+      "death": { "frames": 3, "fps": 12, "loop": false }
+    }
+  },
+  "stake": {
+    "kind": "building",
+    "cell": [160, 176],
+    "pivot": [80, 144],
+    "facings": ["s"],
+    "mirror": {},
+    "anims": {
+      "idle": { "frames": 2, "fps": 2, "loop": true }
+    }
+  },
+  "seam": {
+    "kind": "building",
+    "cell": [48, 40],
+    "pivot": [24, 28],
+    "facings": ["s"],
+    "mirror": {},
+    "anims": {
+      "idle": { "frames": 4, "fps": 1, "loop": false }
+    }
+  }
+}

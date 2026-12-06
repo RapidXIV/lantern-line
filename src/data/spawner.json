@@ -1,0 +1,12 @@
+{
+  "firstDelaySeconds": 120,
+  "intervalSeconds": 40,
+  "baseCount": 4,
+  "perPack": 2,
+  "cap": 60,
+  "points": [
+    [4.5, 48.5],
+    [48.5, 4.5],
+    [90.5, 88.5]
+  ]
+}

@@ -1,0 +1,2903 @@
+// Runs the match: mining, training, building, combat, and the wave director.
+import { type GameData, type SconcePath, type TrainDef, type UnitDef } from './data';
+import { resolveHit } from './damage';
+import { circleBlocked, idx, inBounds, nearestWalkable } from './grid';
+import { segmentClear } from './pathfind';
+import { makeRng } from './rng';
+import { edgeGap, inWeaponRange } from './rules';
+import { rosterThreat, waveRoster, weltCount, type WaveRoster } from './waves';
+
+export type Kind =
+  | 'rigger'
+  | 'carbine'
+  | 'gaff'
+  | 'burr'
+  | 'scute'
+  | 'quill'
+  | 'stake'
+  | 'seam'
+  | 'thicket'
+  | 'billet'
+  | 'yard'
+  | 'range'
+  | 'sconce'
+  | 'wattle'
+  | 'gate'
+  | 'welt';
+export type Team = 'player' | 'bug' | 'neutral';
+export type Anim = 'idle' | 'move' | 'mine' | 'attack' | 'death' | 'repair' | 'brace' | 'construction' | 'gather_sedge' | 'carry_idle' | 'carry_move' | 'carry_sedge_idle' | 'carry_sedge_move';
+export type Job = 'none' | 'toSeam' | 'mining' | 'waiting' | 'toStake' | 'dropping' | 'repair';
+
+export interface Order {
+  type: 'move' | 'attack' | 'attackMove' | 'stop' | 'hold' | 'gather' | 'return' | 'patrol' | 'repair';
+  x: number;
+  y: number;
+  targetId: number;
+  seamId: number;
+  queue?: boolean;
+  /** Where this unit is walking. The shared click stays in x and y. */
+  slotX?: number;
+  slotY?: number;
+}
+
+export interface ProdItem {
+  unit: string;
+  remaining: number;
+  total: number;
+  cost: number;
+}
+
+export interface SimEvent {
+  kind: 'sound' | 'alert' | 'tracer' | 'stake-lost' | 'supply-full';
+  id: string;
+  x: number;
+  y: number;
+  text: string;
+  fx: number;
+  fy: number;
+  tx: number;
+  ty: number;
+}
+
+export interface PathRequest {
+  id: number;
+  unitId: number;
+  sx: number;
+  sy: number;
+  gx: number;
+  gy: number;
+  ex: number;
+  ey: number;
+  radius: number;
+}
+
+export interface Entity {
+  id: number;
+  kind: Kind;
+  team: Team;
+  name: string;
+  x: number;
+  y: number;
+  prevX: number;
+  prevY: number;
+  hp: number;
+  maxHp: number;
+  armor: number;
+  radius: number;
+  speed: number;
+  sight: number;
+  supply: number;
+  damage: number;
+  range: number;
+  attackInterval: number;
+  hitscan: boolean;
+  autoAcquire: boolean;
+  attacks: boolean;
+  accelTicks: number;
+  decelTicks: number;
+  aggroRange: number;
+  leash: number;
+  prefer: string;
+  facing: number;
+  vx: number;
+  vy: number;
+  cooldown: number;
+  cargo: number;
+  hold: boolean;
+  dead: boolean;
+  deathTick: number;
+  seamAmount: number;
+  tileX: number;
+  tileY: number;
+  orders: Order[];
+  path: { x: number; y: number }[] | null;
+  pathIndex: number;
+  pathToken: number;
+  goalX: number;
+  goalY: number;
+  hasGoal: boolean;
+  targetId: number;
+  attackMove: boolean;
+  job: Job;
+  jobTimer: number;
+  seamId: number;
+  anim: Anim;
+  attackTick: number;
+  phase: number;
+  wander: boolean;
+  pushImmune: boolean;
+  ignoreCollision: boolean;
+  wantsStop: boolean;
+  patrolAx: number;
+  patrolAy: number;
+  patrolBx: number;
+  patrolBy: number;
+  patrolToB: boolean;
+  chasing: boolean;
+  chaseX: number;
+  chaseY: number;
+  mark: string;
+  sprite: string;
+  armorType: string;
+  baseArmor: number;
+  structure: boolean;
+  footW: number;
+  footH: number;
+  constructLeft: number;
+  constructTotal: number;
+  operational: boolean;
+  pathName: string;
+  gateOpen: boolean;
+  gateLocked: boolean;
+  gateAxis: string;
+  braced: boolean;
+  braceLeft: number;
+  braceArmor: number;
+  cargoKind: string;
+  windup: number;
+  slowTicks: number;
+  beamTime: number;
+  beamId: number;
+  naphthaPerShot: number;
+  bonusLight: number;
+  bonusStructure: number;
+  cleave: number;
+  cleaveRadius: number;
+  weapon: string;
+  threat: number;
+  elite: boolean;
+  prefersHigh: boolean;
+  stopAtRange: boolean;
+  costS: number;
+  costD: number;
+  costN: number;
+  supplyProvided: number;
+  queue: ProdItem[];
+  breaching: boolean;
+  breachId: number;
+  poolRadius: number;
+  poolDps: number;
+  poolTicks: number;
+  poolSlow: number;
+  beamTo: number;
+  beamTicks: number;
+  sticky: boolean;
+  targeting: string;
+}
+
+export type PlayerCommand =
+  | { kind: 'order'; ids: number[]; order: Order }
+  | { kind: 'train'; unit: string; count: number; buildingId?: number }
+  | { kind: 'cancel'; index?: number; buildingId?: number }
+  | { kind: 'rally'; x: number; y: number; seamId: number }
+  | { kind: 'build'; building: string; tiles: { x: number; y: number }[] }
+  | { kind: 'upgrade'; id: number; path: string }
+  | { kind: 'gate'; id: number }
+  | { kind: 'lock'; id: number }
+  | { kind: 'flare'; x: number; y: number }
+  | { kind: 'brace'; ids: number[] }
+  | { kind: 'call-early' }
+  | { kind: 'cancel-build'; id: number };
+
+export interface CreateOptions {
+  seed?: number;
+  dummies?: number;
+  /** One seam and exactly this many Riggers. Spawner stays off. */
+  miningRiggers?: number;
+  enableSpawner?: boolean;
+}
+
+interface IncomingPath {
+  id: number;
+  points: { x: number; y: number }[];
+}
+
+const CELL = 2;
+
+export class World {
+  readonly data: GameData;
+  readonly width: number;
+  readonly height: number;
+  readonly grid: Uint8Array;
+  readonly elevation: Uint8Array;
+  readonly fog: Uint8Array;
+  readonly rockTiles: { x: number; y: number }[] = [];
+  readonly entities: Entity[] = [];
+  readonly pending: PlayerCommand[] = [];
+  readonly events: SimEvent[] = [];
+  readonly production: ProdItem[] = [];
+
+  tickCount = 0;
+  sinter: number;
+  gained = 0;
+  burrsKilled = 0;
+  stakeLost = false;
+  stakeId = 0;
+  nextPack = 1;
+  nextPackTick: number;
+  gridVersion = 1;
+  rallyX = 0;
+  rallyY = 0;
+  rallySeam = 0;
+  hasRally = false;
+  /** Tick the current rally was set. The marker pulses for half a second after this. */
+  rallySetTick = -1;
+  lastAlertX = 0;
+  lastAlertY = 0;
+  lastAlertText = '';
+  hasAlert = false;
+  supplyLatched = false;
+  sedge: number;
+  naphtha: number;
+  flareCharges: number;
+  flareRecharge = 0;
+  wavesCleared = 0;
+  fighting = false;
+  waveRoster: WaveRoster | null = null;
+  pulsesDone = 0;
+  nextPulseTick = 0;
+  packSpawnTick = -1;
+  packSpawned = true;
+  fightUntil = 0;
+  remainBurr = 0;
+  remainScute = 0;
+  remainQuill = 0;
+  remainHard = 0;
+  readonly welts: { x: number; y: number }[] = [];
+  readonly announcedWelts: { x: number; y: number }[] = [];
+  readonly flares: { x: number; y: number; until: number; radius: number }[] = [];
+  readonly pools: { x: number; y: number; r: number; dps: number; slow: number; ticks: number }[] = [];
+  enemiesKilled = 0;
+  naphthaAlert = false;
+  sealText = '';
+  /** Last reason a train was refused. Empty when the last train was accepted. */
+  notice = '';
+
+  private readonly rng: () => number;
+  private readonly enableSpawner: boolean;
+  private nextId = 1;
+  private pathSeq = 1;
+  private readonly pathRequests: PathRequest[] = [];
+  private readonly incoming: IncomingPath[] = [];
+  private readonly index = new Map<number, Entity>();
+  private readonly buckets = new Map<number, Entity[]>();
+  private readonly bucketKeys: number[] = [];
+  private readonly near: Entity[] = [];
+
+  constructor(data: GameData, opts: CreateOptions = {}) {
+    this.data = data;
+    this.width = data.map.width;
+    this.height = data.map.height;
+    this.grid = new Uint8Array(this.width * this.height);
+    this.elevation = new Uint8Array(this.width * this.height);
+    this.fog = new Uint8Array(this.width * this.height);
+    this.sinter = data.resources.start;
+    this.sedge = data.phase2.sedgeStart;
+    this.naphtha = data.phase2.naphthaStart;
+    this.flareCharges = data.phase2.flare.charges;
+    this.rng = makeRng(opts.seed ?? 1);
+    this.enableSpawner = opts.enableSpawner !== false && opts.miningRiggers === undefined;
+    this.nextPackTick = Math.round(data.phase2.waves.firstCalmSeconds * data.sim.tickHz);
+    this.buildTerrain(opts.miningRiggers !== undefined);
+    const [sx, sy] = data.map.stakeTile;
+    const fw = data.stake.footprint[0];
+    const fh = data.stake.footprint[1];
+    const stake = this.spawnStake(sx + fw / 2, sy + fh / 2, sx, sy, fw, fh);
+    this.rallyX = stake.x + fw / 2 + 1;
+    this.rallyY = stake.y;
+    if (opts.miningRiggers !== undefined) {
+      this.addSeam(55, 48);
+      for (let i = 0; i < opts.miningRiggers; i++) {
+        this.spawnUnit('rigger', 'player', 50.7, 46.4 + i * 0.7, false);
+      }
+    } else {
+      for (const [tx, ty] of data.map.seams) this.addSeam(tx, ty);
+      for (const [tx, ty] of data.map.thickets) this.addThicket(tx, ty);
+      for (const [x, y] of data.map.welts) this.addWelt(x, y);
+      for (const [x, y] of data.map.startRiggers) this.spawnUnit('rigger', 'player', x, y, false);
+      const dummies = opts.dummies ?? 0;
+      for (let i = 0; i < dummies; i++) {
+        const spot = this.randomOpen(8, 8, 30, 70);
+        this.spawnUnit('carbine', 'player', spot.x, spot.y, true);
+      }
+    }
+    this.announceWelts();
+    this.updateFog();
+  }
+
+  private buildTerrain(skipDressing: boolean): void {
+    const { map } = this.data;
+    if (skipDressing) return;
+    for (const rock of map.rocks) {
+      for (const [dx, dy] of rock.tiles) {
+        const x = rock.x + dx;
+        const y = rock.y + dy;
+        this.block(x, y);
+        this.rockTiles.push({ x, y });
+      }
+    }
+    const p = map.plateau;
+    for (let y = p.y; y < p.y + p.h; y++) {
+      for (let x = p.x; x < p.x + p.w; x++) {
+        const edge = x === p.x || y === p.y || x === p.x + p.w - 1 || y === p.y + p.h - 1;
+        const ramp = x === p.rampX && y === p.rampY;
+        if (edge && !ramp) this.block(x, y);
+        if (!ramp) this.elevation[idx(x, y, this.width)] = 1;
+      }
+    }
+  }
+
+  private block(x: number, y: number): void {
+    if (x < 0 || y < 0 || x >= this.width || y >= this.height) return;
+    this.grid[idx(x, y, this.width)] = 1;
+  }
+
+  private spawnStake(x: number, y: number, tileX: number, tileY: number, fw: number, fh: number): Entity {
+    const def = this.data.stake;
+    const e = this.makeEntity('stake', 'player', x, y);
+    e.name = def.name;
+    e.hp = def.hp;
+    e.maxHp = def.hp;
+    e.armor = def.armor;
+    e.radius = def.radius;
+    e.sight = def.sight;
+    e.mark = def.mark;
+    e.sprite = 'stake';
+    e.armorType = 'Structure';
+    e.baseArmor = def.armor;
+    e.structure = true;
+    e.operational = true;
+    e.footW = fw;
+    e.footH = fh;
+    e.tileX = tileX;
+    e.tileY = tileY;
+    for (let ty = tileY; ty < tileY + fh; ty++) {
+      for (let tx = tileX; tx < tileX + fw; tx++) this.block(tx, ty);
+    }
+    this.stakeId = e.id;
+    this.entities.push(e);
+    this.index.set(e.id, e);
+    return e;
+  }
+
+  private addSeam(tileX: number, tileY: number): Entity {
+    const e = this.makeEntity('seam', 'neutral', tileX + 0.5, tileY + 0.5);
+    e.name = 'Sinter seam';
+    e.radius = 0.5;
+    e.seamAmount = this.data.resources.seamAmount;
+    e.hp = e.seamAmount;
+    e.maxHp = e.seamAmount;
+    e.tileX = tileX;
+    e.tileY = tileY;
+    e.mark = 'Si';
+    e.sprite = 'node_sinter_seam';
+    e.structure = true;
+    e.armorType = 'Structure';
+    this.block(tileX, tileY);
+    this.entities.push(e);
+    this.index.set(e.id, e);
+    return e;
+  }
+
+  private spawnUnit(kind: string, team: Team, x: number, y: number, wander: boolean): Entity {
+    const key = kind === 'scuteHardened' ? 'scute' : kind;
+    const def = this.data.units[kind] ?? this.data.units[key];
+    const e = this.unitFromDef(key as Kind, team, x, y, def);
+    e.wander = wander;
+    this.entities.push(e);
+    this.index.set(e.id, e);
+    return e;
+  }
+
+  private addThicket(tileX: number, tileY: number): Entity {
+    const e = this.makeEntity('thicket', 'neutral', tileX + 0.5, tileY + 0.5);
+    e.name = 'Sedge thicket';
+    e.radius = 0.5;
+    e.seamAmount = this.data.phase2.sedgeAmount;
+    e.hp = e.seamAmount;
+    e.maxHp = e.seamAmount;
+    e.tileX = tileX;
+    e.tileY = tileY;
+    e.mark = 'Se';
+    e.sprite = 'node_sedge';
+    e.structure = true;
+    e.cargoKind = 'sedge';
+    this.block(tileX, tileY);
+    this.entities.push(e);
+    this.index.set(e.id, e);
+    return e;
+  }
+
+  private addWelt(x: number, y: number): void {
+    this.welts.push({ x, y });
+    const e = this.makeEntity('welt', 'neutral', x, y);
+    e.name = 'Welt';
+    e.sprite = 'welt';
+    e.radius = 0.8;
+    e.structure = true;
+    e.attacks = false;
+    e.hp = 1;
+    e.maxHp = 1;
+    this.entities.push(e);
+    this.index.set(e.id, e);
+  }
+
+  private unitFromDef(kind: Kind, team: Team, x: number, y: number, def: UnitDef): Entity {
+    const e = this.makeEntity(kind, team, x, y);
+    e.name = def.name;
+    e.hp = def.hp;
+    e.maxHp = def.hp;
+    e.armor = def.armor;
+    e.radius = def.radius;
+    e.speed = def.speed;
+    e.sight = def.sight;
+    e.supply = def.supply;
+    e.damage = def.damage;
+    e.range = def.range;
+    e.attackInterval = def.cooldown;
+    e.hitscan = def.weapon === 'hitscan';
+    e.autoAcquire = def.autoAcquire;
+    e.attacks = def.attacks;
+    e.accelTicks = def.accelTicks;
+    e.decelTicks = def.decelTicks;
+    e.aggroRange = def.aggroRange ?? 0;
+    e.leash = def.leash ?? 0;
+    e.prefer = def.prefer ?? '';
+    e.mark = def.mark;
+    e.sprite = def.sprite || String(kind);
+    e.armorType = def.armorType;
+    e.baseArmor = def.armor;
+    e.weapon = def.weapon;
+    e.bonusLight = def.bonusLight ?? 0;
+    e.bonusStructure = def.bonusStructure ?? 0;
+    e.cleave = def.cleave ?? 0;
+    e.cleaveRadius = def.cleaveRadius ?? 0;
+    e.braceArmor = def.braceArmor ?? 0;
+    e.threat = def.threat ?? 0;
+    e.stopAtRange = def.stopAtRange === true;
+    e.prefersHigh = def.prefersHigh === true;
+    e.elite = kind === 'scute' && def.sprite === 'bug_scute_hardened';
+    return e;
+  }
+
+  private makeEntity(kind: Kind, team: Team, x: number, y: number): Entity {
+    return {
+      id: this.nextId++,
+      kind,
+      team,
+      name: kind,
+      x,
+      y,
+      prevX: x,
+      prevY: y,
+      hp: 1,
+      maxHp: 1,
+      armor: 0,
+      radius: 0.3,
+      speed: 0,
+      sight: 0,
+      supply: 0,
+      damage: 0,
+      range: 0,
+      attackInterval: 1,
+      hitscan: false,
+      autoAcquire: false,
+      attacks: false,
+      accelTicks: 2,
+      decelTicks: 1,
+      aggroRange: 0,
+      leash: 0,
+      prefer: '',
+      facing: Math.PI / 2,
+      vx: 0,
+      vy: 0,
+      cooldown: 0,
+      cargo: 0,
+      hold: false,
+      dead: false,
+      deathTick: 0,
+      seamAmount: 0,
+      tileX: -1,
+      tileY: -1,
+      orders: [],
+      path: null,
+      pathIndex: 0,
+      pathToken: 0,
+      goalX: x,
+      goalY: y,
+      hasGoal: false,
+      targetId: 0,
+      attackMove: false,
+      job: 'none',
+      jobTimer: 0,
+      seamId: 0,
+      anim: 'idle',
+      attackTick: -999,
+      phase: 0,
+      wander: false,
+      pushImmune: false,
+      ignoreCollision: false,
+      wantsStop: false,
+      patrolAx: x,
+      patrolAy: y,
+      patrolBx: x,
+      patrolBy: y,
+      patrolToB: true,
+      chasing: false,
+      chaseX: x,
+      chaseY: y,
+      mark: '',
+      sprite: kind,
+      armorType: 'Light',
+      baseArmor: 0,
+      structure: false,
+      footW: 0,
+      footH: 0,
+      constructLeft: 0,
+      constructTotal: 0,
+      operational: true,
+      pathName: '',
+      gateOpen: false,
+      gateLocked: false,
+      gateAxis: 'h',
+      braced: false,
+      braceLeft: 0,
+      braceArmor: 0,
+      cargoKind: '',
+      windup: 0,
+      slowTicks: 0,
+      beamTime: 0,
+      beamId: 0,
+      naphthaPerShot: 0,
+      bonusLight: 0,
+      bonusStructure: 0,
+      cleave: 0,
+      cleaveRadius: 0,
+      weapon: '',
+      threat: 0,
+      elite: false,
+      prefersHigh: false,
+      stopAtRange: false,
+      costS: 0,
+      costD: 0,
+      costN: 0,
+      supplyProvided: 0,
+      queue: [],
+      breaching: false,
+      breachId: 0,
+      poolRadius: 0,
+      poolDps: 0,
+      poolTicks: 0,
+      poolSlow: 0,
+      beamTo: 0,
+      beamTicks: 90,
+      sticky: false,
+      targeting: 'nearest',
+    };
+  }
+
+  byId(id: number): Entity | undefined {
+    return this.index.get(id);
+  }
+
+  get stake(): Entity | undefined {
+    return this.index.get(this.stakeId);
+  }
+
+  supplyUsed(): number {
+    let n = 0;
+    for (const e of this.entities) {
+      if (!e.dead && e.supply > 0) n += e.supply;
+    }
+    return n;
+  }
+
+  supplyCap(): number {
+    const stake = this.stake;
+    if (!stake || stake.dead) return 0;
+    let cap = this.data.stake.supplyProvided;
+    for (const entity of this.entities) {
+      if (!entity.dead && entity.operational && entity.supplyProvided > 0) cap += entity.supplyProvided;
+    }
+    return Math.min(this.data.sim.supplyCap, cap);
+  }
+
+  issueOrder(ids: number[], order: Order): void {
+    this.pending.push({ kind: 'order', ids: ids.slice(), order: { ...order } });
+  }
+
+  issueTrain(unit: string, count: number, buildingId = 0): void {
+    this.pending.push({ kind: 'train', unit, count, buildingId: buildingId || undefined });
+  }
+
+  issueCancel(index?: number, buildingId = 0): void {
+    this.pending.push({ kind: 'cancel', index, buildingId: buildingId || undefined });
+  }
+
+  issueRally(x: number, y: number, seamId = 0): void {
+    this.pending.push({ kind: 'rally', x, y, seamId });
+  }
+
+  /** Sinter after pending trains and refunds, so the HUD can update the same frame. */
+  previewSinter(): number {
+    return this.projectEconomy(false).sinter;
+  }
+
+  previewQueue(): ProdItem[] {
+    return this.projectEconomy(false).queue;
+  }
+
+  takePathRequests(): PathRequest[] {
+    return this.pathRequests.splice(0, this.pathRequests.length);
+  }
+
+  submitPath(id: number, points: { x: number; y: number }[]): void {
+    this.incoming.push({ id, points });
+  }
+
+  /**
+   * Rally marker for the player view. Hidden unless the Stake is selected.
+   * The flag pulses for one second (two beats) after the point is set. It is not an entity, so it cannot be clicked.
+   */
+  rallyMarker(stakeSelected: boolean): { x: number; y: number; pulse: boolean } | null {
+    if (!this.hasRally || !stakeSelected || this.stakeLost) return null;
+    const age = (this.tickCount - this.rallySetTick) / this.data.sim.tickHz;
+    return { x: this.rallyX, y: this.rallyY, pulse: age >= 0 && age < this.data.sim.rallyPulseSeconds };
+  }
+
+  tick(): void {
+    this.gained = 0;
+    this.events.length = 0;
+    for (const e of this.entities) {
+      e.prevX = e.x;
+      e.prevY = e.y;
+      e.wantsStop = false;
+      if (e.phase > 0) e.phase--;
+    }
+    this.updateGates();
+    this.applyOrders();
+    this.applyPaths();
+    this.tickCount++;
+    this.regrowSedge();
+    if (this.enableSpawner) this.updateDirector();
+    this.updateProduction();
+    this.applyEconomy();
+    this.updateConstruction();
+    this.updateRepair();
+    this.updateBrace();
+    this.updatePools();
+    this.rechargeFlare();
+    this.rebuildHash();
+    this.updateBurrs();
+    this.updateJobs();
+    this.updateCombat();
+    this.updateMovement();
+    this.resolveCollisions();
+    this.updateFacingAndAnim();
+    this.sweepCorpses();
+    this.updateFog();
+  }
+
+  private projectEconomy(commit: boolean): { sinter: number; queue: ProdItem[] } {
+    let sinter = this.sinter;
+    const queue: ProdItem[] = this.production.map((item) => ({ ...item }));
+    let announced = this.supplyLatched;
+    for (const cmd of this.pending) {
+      if (cmd.kind === 'train') {
+        const host = cmd.buildingId ? this.index.get(cmd.buildingId) : undefined;
+        const onStake = !host || host.kind === 'stake';
+        if (host && (host.dead || !host.operational || host.kind === 'stake')) {
+          if (host.kind !== 'stake') {
+            if (commit) this.say(this.requirementText(cmd.unit));
+            continue;
+          }
+        }
+        const train = onStake ? this.findTrain(cmd.unit) : this.trainOn(host!, cmd.unit);
+        if (!train) {
+          if (commit) this.say(this.requirementText(cmd.unit));
+          continue;
+        }
+        const bucket = onStake ? queue : commit ? host!.queue : host!.queue.map((item) => ({ ...item }));
+        const count = Math.max(0, Math.floor(cmd.count));
+        let accepted = 0;
+        let refused = false;
+        for (let n = 0; n < count; n++) {
+          if (bucket.length >= this.data.sim.productionQueueMax) break;
+          if (sinter < train.cost) {
+            if (commit) this.say(this.data.strings.notEnoughSinter);
+            refused = true;
+            break;
+          }
+          const elsewhere = this.entities.reduce((sum, entity) => sum + (entity === host ? 0 : entity.queue.length), 0);
+          const queued = (onStake ? bucket.length : queue.length + bucket.length) + elsewhere;
+          if (this.supplyUsed() + queued >= this.supplyCap()) {
+            if (commit) this.say(this.data.strings.supplyBlocked);
+            announced = true;
+            refused = true;
+            break;
+          }
+          sinter -= train.cost;
+          bucket.push({ unit: train.unit, remaining: train.time, total: train.time, cost: train.cost });
+          accepted++;
+        }
+        if (commit && accepted > 0 && !refused) this.notice = '';
+      } else if (cmd.kind === 'cancel') {
+        const host = cmd.buildingId ? this.index.get(cmd.buildingId) : undefined;
+        const bucket = host ? host.queue : queue;
+        const index = cmd.index === undefined ? bucket.length - 1 : cmd.index;
+        const item = bucket[index];
+        if (!item) continue;
+        sinter += item.cost;
+        bucket.splice(index, 1);
+      }
+    }
+    if (commit) {
+      this.sinter = sinter;
+      this.production.splice(0, this.production.length, ...queue);
+      this.supplyLatched = announced;
+    }
+    return { sinter, queue };
+  }
+
+  private applyOrders(): void {
+    const batch = this.pending.splice(0, this.pending.length);
+    const economy: PlayerCommand[] = [];
+    for (const cmd of batch) {
+      if (cmd.kind === 'order') this.applyOrder(cmd.ids, cmd.order);
+      else if (cmd.kind === 'rally') {
+        const seam = cmd.seamId ? this.index.get(cmd.seamId) : undefined;
+        const onSeam = seam && seam.kind === 'seam' && !seam.dead;
+        this.rallyX = onSeam ? seam.x : cmd.x;
+        this.rallyY = onSeam ? seam.y : cmd.y;
+        this.rallySeam = onSeam ? seam.id : 0;
+        this.hasRally = true;
+        this.rallySetTick = this.tickCount + 1;
+      } else if (cmd.kind === 'build') this.buildAt(cmd.building, cmd.tiles);
+      else if (cmd.kind === 'upgrade') this.upgradeSconce(cmd.id, cmd.path);
+      else if (cmd.kind === 'gate') this.convertGate(cmd.id);
+      else if (cmd.kind === 'lock') this.toggleLock(cmd.id);
+      else if (cmd.kind === 'flare') this.castFlare(cmd.x, cmd.y);
+      else if (cmd.kind === 'brace') this.toggleBrace(cmd.ids);
+      else if (cmd.kind === 'call-early') this.callEarly();
+      else if (cmd.kind === 'cancel-build') this.cancelBuild(cmd.id);
+      else economy.push(cmd);
+    }
+    this.pending.push(...economy);
+  }
+
+  private applyEconomy(): void {
+    if (this.pending.length === 0) return;
+    this.projectEconomy(true);
+    this.pending.length = 0;
+  }
+
+  private applyOrder(ids: number[], order: Order): void {
+    const units: Entity[] = [];
+    for (const id of ids) {
+      const e = this.index.get(id);
+      if (!e || e.dead) continue;
+      if (e.kind !== 'rigger' && e.kind !== 'carbine' && e.kind !== 'gaff') continue;
+      if (e.team !== 'player') continue;
+      units.push(e);
+    }
+    if (units.length === 0) return;
+    if (order.type === 'stop') {
+      for (const u of units) this.stopUnit(u);
+      return;
+    }
+    const clump = order.type === 'move' || order.type === 'attackMove' || order.type === 'patrol';
+    if (clump && !order.queue && units.every((unit) => this.sameDestination(unit, order))) {
+      for (const unit of units) this.shiftDestination(unit, order);
+      return;
+    }
+    const slots = clump ? this.assignSlots(units, order.x, order.y) : [];
+    const placed = this.withFormation(units, order);
+    for (let i = 0; i < units.length; i++) {
+      const u = units[i];
+      const shaped = this.shapeOrder(u, placed[i]);
+      if (clump) {
+        shaped.slotX = slots[i].x;
+        shaped.slotY = slots[i].y;
+      }
+      if (shaped.queue && u.orders.length > 0) {
+        const last = u.orders[u.orders.length - 1];
+        if (this.samePoint(last, shaped)) {
+          if (u.orders.length === 1) this.shiftDestination(u, shaped);
+          else {
+            last.x = shaped.x;
+            last.y = shaped.y;
+            last.slotX = shaped.slotX;
+            last.slotY = shaped.slotY;
+          }
+          continue;
+        }
+        if (u.orders.length < this.data.sim.orderQueueMax) u.orders.push(shaped);
+        continue;
+      }
+      u.orders = [shaped];
+      this.startOrder(u, shaped);
+    }
+  }
+
+  /** True when this order only refreshes a move the unit is already making. */
+  private sameDestination(u: Entity, order: Order): boolean {
+    const prev = u.orders[0];
+    if (!prev || !u.hasGoal) return false;
+    if (prev.type !== order.type) return false;
+    return this.samePoint(prev, order);
+  }
+
+  private samePoint(a: Order, b: Order): boolean {
+    if (a.type !== b.type) return false;
+    if (a.type !== 'move' && a.type !== 'attackMove' && a.type !== 'patrol') return false;
+    return Math.hypot(a.x - b.x, a.y - b.y) <= 1.5;
+  }
+
+  /** Slide the current goal by the same amount as the click. Keeps the path and the speed. */
+  private shiftDestination(u: Entity, order: Order): void {
+    const prev = u.orders[0];
+    const dx = order.x - prev.x;
+    const dy = order.y - prev.y;
+    u.windup = 0;
+    u.goalX += dx;
+    u.goalY += dy;
+    if (u.path) {
+      for (const point of u.path) {
+        point.x += dx;
+        point.y += dy;
+      }
+    } else u.pathToken = -1;
+    u.orders = [{ ...order, slotX: (prev.slotX ?? prev.x) + dx, slotY: (prev.slotY ?? prev.y) + dy, queue: false }];
+  }
+
+  /** Give each unit a free spot around the point. Closest unit to a spot gets it, so neighbours do not cross. */
+  private assignSlots(units: Entity[], ox: number, oy: number): { x: number; y: number }[] {
+    if (units.length === 1) return [{ x: ox, y: oy }];
+    const radius = Math.max(...units.map((unit) => unit.radius));
+    const gap = this.data.sim.clumpSpacing * (radius + radius);
+    const spots: { x: number; y: number }[] = [{ x: ox, y: oy }];
+    for (let ring = 1; spots.length < units.length; ring++) {
+      const count = 6 * ring;
+      for (let i = 0; i < count && spots.length < units.length + 4; i++) {
+        const angle = (i / count) * Math.PI * 2;
+        spots.push({ x: ox + Math.cos(angle) * gap * ring, y: oy + Math.sin(angle) * gap * ring });
+      }
+    }
+    const pairs: { unit: number; spot: number; dist: number }[] = [];
+    units.forEach((unit, unitIndex) => {
+      spots.forEach((spot, spotIndex) => {
+        pairs.push({ unit: unitIndex, spot: spotIndex, dist: Math.hypot(unit.x - spot.x, unit.y - spot.y) });
+      });
+    });
+    pairs.sort((a, b) => a.dist - b.dist || a.unit - b.unit);
+    const takenUnit = new Set<number>();
+    const takenSpot = new Set<number>();
+    const assigned: { x: number; y: number }[] = units.map(() => ({ x: ox, y: oy }));
+    for (const pair of pairs) {
+      if (takenUnit.has(pair.unit) || takenSpot.has(pair.spot)) continue;
+      assigned[pair.unit] = spots[pair.spot];
+      takenUnit.add(pair.unit);
+      takenSpot.add(pair.spot);
+      if (takenUnit.size === units.length) break;
+    }
+    return assigned;
+  }
+
+  private shapeOrder(u: Entity, order: Order): Order {
+    if (order.type === 'gather' && u.kind !== 'rigger') {
+      const seam = this.index.get(order.seamId);
+      return { ...order, type: 'move', x: seam?.x ?? order.x, y: seam?.y ?? order.y };
+    }
+    if (order.type === 'return' && !(u.kind === 'rigger' && u.cargo > 0)) {
+      const stake = this.stake;
+      return { ...order, type: 'move', x: order.x || stake?.x || u.x, y: order.y || stake?.y || u.y };
+    }
+    return order;
+  }
+
+  private withFormation(units: Entity[], order: Order): Order[] {
+    const shaped = order.type === 'gather' ? this.assignSeams(units, order) : units.map(() => ({ ...order }));
+    if (units.length <= 1) return shaped;
+    // Group moves, attack-moves, and patrols share one point. They clump on arrival.
+    if (order.type === 'move' || order.type === 'attackMove' || order.type === 'patrol') return shaped;
+    return shaped;
+  }
+
+  private assignSeams(units: Entity[], order: Order): Order[] {
+    const origin = this.index.get(order.seamId);
+    const riggers = units.filter((u) => u.kind === 'rigger');
+    if (!origin || riggers.length <= 1) return units.map(() => ({ ...order }));
+    const cluster = this.seamCluster(origin);
+    const load = new Map<number, number>();
+    for (const seam of cluster) load.set(seam.id, 0);
+    const assigned = new Map<number, number>();
+    const sorted = riggers.slice().sort((a, b) => Math.hypot(a.x - origin.x, a.y - origin.y) - Math.hypot(b.x - origin.x, b.y - origin.y));
+    for (const u of sorted) {
+      let best = origin;
+      let bestScore = Infinity;
+      for (const seam of cluster) {
+        if ((seam.seamAmount ?? 0) <= 0 || seam.dead) continue;
+        const score = (load.get(seam.id) ?? 0) * 1000 + Math.hypot(u.x - seam.x, u.y - seam.y);
+        if (score < bestScore) {
+          bestScore = score;
+          best = seam;
+        }
+      }
+      load.set(best.id, (load.get(best.id) ?? 0) + 1);
+      assigned.set(u.id, best.id);
+    }
+    return units.map((u) => ({ ...order, seamId: assigned.get(u.id) ?? order.seamId }));
+  }
+
+  private seamCluster(origin: Entity): Entity[] {
+    const seams = this.entities.filter((e) => e.kind === 'seam' && !e.dead && e.seamAmount > 0);
+    const out: Entity[] = [];
+    const seen = new Set<number>();
+    const queue = [origin];
+    seen.add(origin.id);
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      out.push(cur);
+      for (const other of seams) {
+        if (seen.has(other.id)) continue;
+        if (Math.max(Math.abs(other.tileX - cur.tileX), Math.abs(other.tileY - cur.tileY)) <= this.data.resources.switchDistance) {
+          seen.add(other.id);
+          queue.push(other);
+        }
+      }
+    }
+    return out;
+  }
+
+  private stopUnit(u: Entity): void {
+    u.orders = [];
+    u.job = 'none';
+    u.hasGoal = false;
+    u.hold = false;
+    u.pushImmune = false;
+    u.ignoreCollision = false;
+    u.attackMove = false;
+    u.targetId = 0;
+    u.path = null;
+    u.vx = 0;
+    u.vy = 0;
+    u.anim = 'idle';
+    u.windup = 0;
+    u.braced = false;
+    u.braceLeft = 0;
+    u.armor = u.baseArmor;
+  }
+
+  private startOrder(u: Entity, order: Order): void {
+    u.hold = false;
+    u.pushImmune = false;
+    u.ignoreCollision = false;
+    u.attackMove = false;
+    u.targetId = 0;
+    u.job = 'none';
+    u.phase = 0;
+    if (order.type === 'move' || order.type === 'attackMove' || order.type === 'patrol' || order.type === 'gather' || order.type === 'return' || order.type === 'repair') {
+      u.windup = 0;
+      u.braced = false;
+      u.braceLeft = 0;
+      u.armor = u.baseArmor;
+    }
+    if (order.type === 'hold') {
+      u.orders = [{ ...order, type: 'hold', queue: false }];
+      u.hold = true;
+      u.pushImmune = true;
+      u.hasGoal = false;
+      u.vx = 0;
+      u.vy = 0;
+      u.path = null;
+      u.anim = 'idle';
+      return;
+    }
+    const slotX = order.slotX ?? order.x;
+    const slotY = order.slotY ?? order.y;
+    if (order.type === 'move') this.setGoal(u, slotX, slotY);
+    else if (order.type === 'attackMove') {
+      u.attackMove = true;
+      this.setGoal(u, slotX, slotY);
+    } else if (order.type === 'attack') {
+      u.targetId = order.targetId;
+      const target = this.index.get(order.targetId);
+      if (target) this.setGoal(u, target.x, target.y);
+    } else if (order.type === 'gather') {
+      u.job = 'toSeam';
+      u.seamId = order.seamId;
+      const seam = this.index.get(order.seamId);
+      if (seam) {
+        const c = this.contact(u.x, u.y, seam, u.radius, this.data.resources.standOff);
+        this.setGoal(u, c.x, c.y);
+      }
+    } else if (order.type === 'return') {
+      u.job = 'toStake';
+      const stake = this.stake;
+      if (stake) {
+        const c = this.contact(u.x, u.y, stake, u.radius, this.data.resources.standOff);
+        this.setGoal(u, c.x, c.y);
+      }
+    } else if (order.type === 'repair') {
+      u.job = 'repair';
+      u.seamId = order.targetId;
+      const target = this.index.get(order.targetId);
+      if (target) {
+        const c = this.contact(u.x, u.y, target, u.radius, 0.15);
+        this.setGoal(u, c.x, c.y);
+      }
+    } else if (order.type === 'patrol') {
+      u.attackMove = true;
+      u.patrolAx = u.x;
+      u.patrolAy = u.y;
+      u.patrolBx = order.x;
+      u.patrolBy = order.y;
+      u.patrolToB = true;
+      this.setGoal(u, slotX, slotY);
+    }
+  }
+
+  private setGoal(u: Entity, x: number, y: number): void {
+    const spot = this.nudge(x, y, u.radius);
+    u.goalX = spot.x;
+    u.goalY = spot.y;
+    u.hasGoal = true;
+    u.path = null;
+    u.pathIndex = 0;
+    u.anim = 'move';
+    const start = nearestWalkable(this.grid, this.width, this.height, u.x, u.y);
+    const goal = nearestWalkable(this.grid, this.width, this.height, spot.x, spot.y);
+    const id = this.pathSeq++;
+    u.pathToken = id;
+    this.pathRequests.push({
+      id,
+      unitId: u.id,
+      sx: start.x,
+      sy: start.y,
+      gx: goal.x,
+      gy: goal.y,
+      ex: spot.x,
+      ey: spot.y,
+      radius: Math.max(0.05, u.radius * 0.85),
+    });
+  }
+
+  private applyPaths(): void {
+    if (this.incoming.length === 0) return;
+    for (const path of this.incoming) {
+      for (const e of this.entities) {
+        if (e.pathToken === path.id && !e.dead) {
+          e.path = path.points;
+          e.pathIndex = 0;
+        }
+      }
+    }
+    this.incoming.length = 0;
+  }
+
+  private updateDirector(): void {
+    if (this.stakeLost || !this.stake) return;
+    if (!this.fighting) {
+      if (this.tickCount < this.nextPackTick) return;
+      this.beginWave();
+    }
+    this.spawnWavePieces();
+    const roster = this.waveRoster;
+    if (!roster) return;
+    const spawned = this.pulsesDone >= this.data.phase2.waves.pulses && this.packSpawned;
+    const clear = spawned && this.bugsLeft() === 0;
+    if (clear || this.tickCount >= this.fightUntil) {
+      if (clear) this.wavesCleared = Math.max(this.wavesCleared, roster.wave);
+      this.fighting = false;
+      this.waveRoster = null;
+      this.nextPack += 1;
+      this.nextPackTick = this.tickCount + this.secs(this.data.phase2.waves.calmSeconds);
+      this.announceWelts();
+    }
+  }
+
+  private updateProduction(): void {
+    const queues = [this.production, ...this.entities.filter((entity) => entity.queue.length > 0).map((entity) => entity.queue)];
+    const busy = queues.some((queue) => queue.length > 0);
+    if (busy && this.supplyUsed() >= this.supplyCap()) {
+      if (!this.supplyLatched) {
+        this.supplyLatched = true;
+        this.sound('alert.supply_full', this.stake?.x ?? 0, this.stake?.y ?? 0);
+        this.events.push({
+          kind: 'supply-full',
+          id: 'alert.supply_full',
+          x: 0,
+          y: 0,
+          text: this.data.strings.supplyBlocked,
+          fx: 0,
+          fy: 0,
+          tx: 0,
+          ty: 0,
+        });
+      }
+      return;
+    }
+    if (!busy) {
+      this.supplyLatched = false;
+      return;
+    }
+    this.supplyLatched = false;
+    this.finishTraining(this.production, this.stake ?? null);
+    for (const entity of this.entities) {
+      if (entity.queue.length > 0) this.finishTraining(entity.queue, entity);
+    }
+  }
+
+  private finishTraining(queue: ProdItem[], origin: Entity | null): void {
+    const item = queue[0];
+    if (!item) return;
+    item.remaining--;
+    if (item.remaining > 0) return;
+    queue.shift();
+    const spot = this.spawnPoint(this.data.units[item.unit]?.radius ?? 0.3, origin);
+    const unit = this.spawnUnit(item.unit, 'player', spot.x, spot.y, false);
+    this.sound('ui.train_complete', unit.x, unit.y);
+    if (this.hasRally && item.unit === 'rigger' && this.rallySeam) {
+      const seam = this.index.get(this.rallySeam);
+      if (seam && !seam.dead && seam.seamAmount > 0) {
+        const order: Order = { type: 'gather', x: seam.x, y: seam.y, targetId: 0, seamId: seam.id };
+        unit.orders = [order];
+        this.startOrder(unit, order);
+        return;
+      }
+    }
+    if (this.hasRally) {
+      const order: Order = { type: 'move', x: this.rallyX, y: this.rallyY, targetId: 0, seamId: 0 };
+      unit.orders = [order];
+      this.startOrder(unit, order);
+    }
+  }
+
+  private spawnPoint(radius: number, origin: Entity | null): { x: number; y: number } {
+    const home = origin ?? this.stake;
+    const cx = home?.x ?? this.width / 2;
+    const cy = home?.y ?? this.height / 2;
+    const base = (home?.radius ?? 2) + radius + this.data.resources.standOff;
+    for (let ring = 0; ring < 8; ring++) {
+      for (let step = 0; step < 20; step++) {
+        const ang = (step / 20) * Math.PI * 2 + ring * 0.4;
+        const dist = base + ring * 0.55;
+        const x = cx + Math.cos(ang) * dist;
+        const y = cy + Math.sin(ang) * dist;
+        if (circleBlocked(this.grid, this.width, this.height, x, y, radius)) continue;
+        if (this.overlapsUnit(x, y, radius, 0)) continue;
+        return { x, y };
+      }
+    }
+    return { x: cx + base + 0.2, y: cy };
+  }
+
+  private overlapsUnit(x: number, y: number, radius: number, ignore: number): boolean {
+    for (const e of this.entities) {
+      if (e.id === ignore || e.dead || e.kind === 'seam') continue;
+      if (e.ignoreCollision) continue;
+      if (Math.hypot(e.x - x, e.y - y) < e.radius + radius) return true;
+    }
+    return false;
+  }
+
+  private updateBurrs(): void {
+    const stake = this.stake;
+    if (!stake) return;
+    for (const u of this.entities) {
+      if (u.dead || u.team !== 'bug') continue;
+      const prey = this.burrPrey(u);
+      if (prey) {
+        if (!u.chasing) {
+          u.chasing = true;
+          u.chaseX = u.x;
+          u.chaseY = u.y;
+        }
+        if (Math.hypot(u.x - u.chaseX, u.y - u.chaseY) > u.leash) {
+          u.chasing = false;
+          u.targetId = 0;
+        } else {
+          u.targetId = prey.id;
+          if (u.stopAtRange && inWeaponRange(u.x, u.y, u.radius, prey.x, prey.y, prey.radius, u.range)) {
+            u.hasGoal = false;
+            u.vx = 0;
+            u.vy = 0;
+            continue;
+          }
+          if (!inWeaponRange(u.x, u.y, u.radius, prey.x, prey.y, prey.radius, u.range)) {
+            const c = this.strikePoint(u, prey);
+            if (!u.hasGoal || Math.hypot(u.goalX - c.x, u.goalY - c.y) > 0.8) this.setGoal(u, c.x, c.y);
+          }
+          continue;
+        }
+      } else {
+        u.chasing = false;
+        u.targetId = 0;
+      }
+      if (stake.dead) continue;
+      if (u.breaching) {
+        const wall = this.index.get(u.breachId);
+        if (wall && !wall.dead) {
+          u.targetId = wall.id;
+          if (!inWeaponRange(u.x, u.y, u.radius, wall.x, wall.y, wall.radius, u.range) && !u.hasGoal) this.setGoal(u, wall.x, wall.y);
+          continue;
+        }
+        u.breaching = false;
+      }
+      if (u.path && u.path.length === 0 && !inWeaponRange(u.x, u.y, u.radius, stake.x, stake.y, stake.radius, u.range)) {
+        this.orderBreach(u);
+        continue;
+      }
+      if (inWeaponRange(u.x, u.y, u.radius, stake.x, stake.y, stake.radius, u.range) && this.sees(u, stake)) {
+        u.targetId = stake.id;
+        u.hasGoal = false;
+        u.vx = 0;
+        u.vy = 0;
+      } else if (u.prefersHigh && u.hasGoal && this.elevationAt(u.goalX, u.goalY) > 0) {
+        // Stay on the plateau tile already chosen.
+      } else if (!u.hasGoal || Math.hypot(u.goalX - stake.x, u.goalY - stake.y) > stake.radius + 2) {
+        const high = u.prefersHigh ? this.nearbyPlateau(u) : null;
+        if (high) this.setGoal(u, high.x, high.y);
+        else {
+          const c = this.strikePoint(u, stake);
+          this.setGoal(u, c.x, c.y);
+        }
+      }
+    }
+  }
+
+  private burrPrey(u: Entity): Entity | null {
+    let rigger: Entity | null = null;
+    let riggerD = Infinity;
+    let other: Entity | null = null;
+    let otherD = Infinity;
+    for (const e of this.entities) {
+      if (e.dead || e.team !== 'player' || e.kind === 'seam' || e.kind === 'thicket' || e.kind === 'welt') continue;
+      if (u.prefer === 'structure' && !e.structure) continue;
+      if (u.prefer !== 'structure' && e.structure) continue;
+      const d = Math.hypot(e.x - u.x, e.y - u.y);
+      if (d > u.aggroRange) continue;
+      if (e.kind === u.prefer) {
+        if (d < riggerD) {
+          riggerD = d;
+          rigger = e;
+        }
+      } else if (d < otherD) {
+        otherD = d;
+        other = e;
+      }
+    }
+    return rigger ?? other;
+  }
+
+  private updateJobs(): void {
+    for (const u of this.entities) {
+      if (!u.dead && u.kind === 'rigger' && u.job === 'mining') this.stepJob(u);
+    }
+    for (const u of this.entities) {
+      if (u.dead || u.kind !== 'rigger' || u.job === 'none' || u.job === 'mining') continue;
+      this.stepJob(u);
+    }
+    for (const u of this.entities) {
+      if (!u.wander || u.dead || u.orders.length > 0 || u.hasGoal) continue;
+      const ang = this.rng() * Math.PI * 2;
+      const dist = 3 + this.rng() * 8;
+      const spot = this.nudge(u.x + Math.cos(ang) * dist, u.y + Math.sin(ang) * dist, u.radius);
+      const order: Order = { type: 'move', x: spot.x, y: spot.y, targetId: 0, seamId: 0 };
+      u.orders = [order];
+      this.startOrder(u, order);
+    }
+  }
+
+  private stepJob(u: Entity): void {
+    if (u.job === 'repair') return;
+    // A gather line overlaps itself so the seam never clogs. Terrain still blocks.
+    u.ignoreCollision = true;
+    const seam = this.index.get(u.seamId);
+    if (u.job === 'toSeam' || u.job === 'waiting' || u.job === 'mining') {
+      if (seam && seam.kind === 'thicket' && seam.seamAmount <= 0 && !seam.dead) {
+        u.job = 'waiting';
+        u.hasGoal = false;
+        u.vx = 0;
+        u.vy = 0;
+        return;
+      }
+      if (!seam || seam.dead || seam.seamAmount <= 0) {
+        this.retargetSeam(u);
+        return;
+      }
+    }
+    if (u.job === 'toSeam' && seam) {
+      if (this.atResource(u, seam)) {
+        const miner = this.minerOf(seam.id, u.id);
+        if (miner) {
+          const alt = this.freeSeamNear(seam, u.id);
+          if (alt) {
+            u.seamId = alt.id;
+            u.orders[0] = { ...(u.orders[0] ?? { type: 'gather', targetId: 0, queue: false }), type: 'gather', seamId: alt.id, x: alt.x, y: alt.y };
+            const c = this.contact(u.x, u.y, alt, u.radius, this.data.resources.standOff);
+            this.setGoal(u, c.x, c.y);
+            return;
+          }
+          u.job = 'waiting';
+          u.hasGoal = false;
+          u.vx = 0;
+          u.vy = 0;
+          u.ignoreCollision = true;
+          u.pushImmune = true;
+        } else this.beginMine(u);
+      }
+      return;
+    }
+    if (u.job === 'waiting' && seam) {
+      u.ignoreCollision = true;
+      u.pushImmune = true;
+      u.vx = 0;
+      u.vy = 0;
+      if (!this.minerOf(seam.id, u.id)) this.beginMine(u);
+      return;
+    }
+    if (u.job === 'mining' && seam) {
+      u.ignoreCollision = true;
+      u.pushImmune = true;
+      u.vx = 0;
+      u.vy = 0;
+      u.hasGoal = false;
+      u.anim = 'mine';
+      u.jobTimer--;
+      if (u.jobTimer <= 0) {
+        const carry = seam.kind === 'thicket' ? this.data.phase2.sedgeCarry : this.data.resources.carry;
+        const take = Math.min(carry, seam.seamAmount);
+        seam.seamAmount -= take;
+        seam.hp = seam.seamAmount;
+        u.cargo = take;
+        u.cargoKind = seam.kind === 'thicket' ? 'sedge' : 'sinter';
+        u.phase = 10;
+        u.ignoreCollision = true;
+        u.pushImmune = false;
+        if (seam.kind !== 'thicket' && seam.seamAmount <= 0) this.removeSeam(seam);
+        u.job = 'toStake';
+        const stake = this.stake;
+        if (stake) {
+          const c = this.contact(u.x, u.y, stake, u.radius, this.data.resources.standOff);
+          this.setGoal(u, c.x, c.y);
+        }
+      }
+      return;
+    }
+    if (u.job === 'toStake') {
+      const stake = this.stake;
+      if (!stake || stake.dead) return;
+      if (u.phase > 0) u.ignoreCollision = true;
+      if (this.atResource(u, stake)) {
+        u.job = 'dropping';
+        u.jobTimer = this.data.resources.dropoffTicks;
+        u.hasGoal = false;
+        u.vx = 0;
+        u.vy = 0;
+        u.ignoreCollision = true;
+        u.pushImmune = true;
+      }
+      return;
+    }
+    if (u.job === 'dropping') {
+      u.ignoreCollision = true;
+      u.pushImmune = true;
+      u.vx = 0;
+      u.vy = 0;
+      u.jobTimer--;
+      if (u.jobTimer <= 0) {
+        if (u.cargoKind === 'sedge') this.sedge += u.cargo;
+        else {
+          this.sinter += u.cargo;
+          this.sound('env.sinter.deposit', u.x, u.y);
+        }
+        this.gained += u.cargoKind === 'sedge' ? 0 : u.cargo;
+        u.cargo = 0;
+        u.cargoKind = '';
+        u.ignoreCollision = false;
+        u.pushImmune = false;
+        if (u.orders.length > 1) {
+          this.finishOrder(u);
+          return;
+        }
+        const next = this.index.get(u.seamId);
+        if (next && !next.dead && next.seamAmount > 0) {
+          u.job = 'toSeam';
+          const c = this.contact(u.x, u.y, next, u.radius, this.data.resources.standOff);
+          this.setGoal(u, c.x, c.y);
+        } else this.retargetSeam(u);
+      }
+    }
+  }
+
+  private beginMine(u: Entity): void {
+    const node = this.index.get(u.seamId);
+    u.job = 'mining';
+    u.jobTimer = node?.kind === 'thicket' ? this.data.phase2.sedgeMineTicks : this.data.resources.mineTicks;
+    if (node?.kind !== 'thicket') this.sound('env.sinter.mine', u.x, u.y);
+    u.ignoreCollision = true;
+    u.pushImmune = true;
+    u.hasGoal = false;
+    u.vx = 0;
+    u.vy = 0;
+    u.anim = 'mine';
+  }
+
+  private retargetSeam(u: Entity): void {
+    let best: Entity | null = null;
+    let bestD = Infinity;
+    for (const e of this.entities) {
+      if (e.kind !== 'seam' || e.dead || e.seamAmount <= 0) continue;
+      const d = Math.hypot(e.x - u.x, e.y - u.y);
+      if (d < bestD) {
+        bestD = d;
+        best = e;
+      }
+    }
+    if (!best) {
+      u.job = 'none';
+      u.hasGoal = false;
+      return;
+    }
+    u.seamId = best.id;
+    u.job = 'toSeam';
+    if (u.orders[0]) u.orders[0] = { ...u.orders[0], seamId: best.id, x: best.x, y: best.y };
+    const c = this.contact(u.x, u.y, best, u.radius, this.data.resources.standOff);
+    this.setGoal(u, c.x, c.y);
+  }
+
+  private minerOf(seamId: number, except: number): Entity | null {
+    for (const e of this.entities) {
+      if (e.dead || e.id === except) continue;
+      if (e.seamId === seamId && e.job === 'mining') return e;
+    }
+    return null;
+  }
+
+  private freeSeamNear(origin: Entity, unitId: number): Entity | null {
+    let best: Entity | null = null;
+    let bestD = Infinity;
+    for (const e of this.entities) {
+      if (e.kind !== 'seam' || e.dead || e.seamAmount <= 0 || e.id === origin.id) continue;
+      if (Math.max(Math.abs(e.tileX - origin.tileX), Math.abs(e.tileY - origin.tileY)) > this.data.resources.switchDistance) continue;
+      if (this.seamReserved(e.id, unitId)) continue;
+      const d = Math.hypot(e.x - origin.x, e.y - origin.y);
+      if (d < bestD) {
+        bestD = d;
+        best = e;
+      }
+    }
+    return best;
+  }
+
+  private seamReserved(seamId: number, except: number): boolean {
+    for (const e of this.entities) {
+      if (e.dead || e.id === except) continue;
+      if (e.seamId !== seamId) continue;
+      if (e.job === 'mining' || e.job === 'waiting' || e.job === 'toSeam') return true;
+    }
+    return false;
+  }
+
+  private removeSeam(seam: Entity): void {
+    seam.dead = true;
+    seam.seamAmount = 0;
+    seam.hp = 0;
+    if (seam.tileX >= 0) {
+      this.grid[idx(seam.tileX, seam.tileY, this.width)] = 0;
+      this.gridVersion++;
+    }
+  }
+
+  private atResource(u: Entity, target: Entity): boolean {
+    return edgeGap(u.x, u.y, u.radius, target.x, target.y, target.radius) <= this.data.resources.standOff + this.data.resources.arriveSlack;
+  }
+
+  private updateCombat(): void {
+    const windup = Math.max(1, Math.round(this.data.phase2.windupSeconds * this.data.sim.tickHz));
+    for (const u of this.entities) {
+      if (u.dead || !u.attacks || !u.operational) continue;
+      if (u.cooldown > 0) u.cooldown--;
+      if (u.job === 'mining' || u.job === 'dropping' || u.job === 'waiting') continue;
+      if (u.weapon === 'beam') {
+        this.updateBeam(u);
+        continue;
+      }
+      const target = this.combatTarget(u);
+      if (!target || !this.sees(u, target)) {
+        u.windup = 0;
+        continue;
+      }
+      const reached = inWeaponRange(u.x, u.y, u.radius, target.x, target.y, target.radius, u.range);
+      const order = u.orders[0];
+      const chasing = u.team === 'bug' || u.structure || order?.type === 'attack' || u.attackMove || u.hold || u.braced;
+      if (reached && chasing) u.wantsStop = true;
+      if (u.windup > 0) {
+        if (!reached) {
+          u.windup = 0;
+        } else {
+          u.windup--;
+          if (u.windup <= 0) this.commitShot(u, target);
+        }
+        continue;
+      }
+      if (!reached || u.cooldown > 0) {
+        if (!reached && !u.structure && u.team !== 'bug' && (order?.type === 'attack' || u.attackMove) && !u.hold && !u.stopAtRange) {
+          const c = this.strikePoint(u, target);
+          if (!u.hasGoal || Math.hypot(c.x - u.goalX, c.y - u.goalY) > 1) this.setGoal(u, c.x, c.y);
+        }
+        continue;
+      }
+      if (u.naphthaPerShot > 0 && this.naphtha < u.naphthaPerShot) {
+        if (!this.naphthaAlert) {
+          this.naphthaAlert = true;
+          this.events.push({ kind: 'alert', id: 'alert.naphtha', x: u.x, y: u.y, text: this.data.strings.outOfNaphtha, fx: 0, fy: 0, tx: 0, ty: 0 });
+        }
+        continue;
+      }
+      u.windup = windup;
+    }
+  }
+
+  private commitShot(u: Entity, target: Entity): void {
+    if (u.naphthaPerShot > 0) {
+      if (this.naphtha < u.naphthaPerShot) return;
+      this.naphtha -= u.naphthaPerShot;
+      if (this.naphtha <= 0) {
+        this.events.push({ kind: 'alert', id: 'alert.naphtha', x: u.x, y: u.y, text: this.data.strings.outOfNaphtha, fx: 0, fy: 0, tx: 0, ty: 0 });
+      }
+    }
+    this.applyHit(u, target, u.damage);
+    if (u.cleave > 0) {
+      for (const other of this.entities) {
+        if (other === target || other.dead || other.team === u.team || other.team === 'neutral') continue;
+        if (Math.hypot(other.x - target.x, other.y - target.y) <= u.cleaveRadius) this.applyHit(u, other, u.damage * u.cleave);
+      }
+    }
+    if (u.weapon === 'fire' && u.poolRadius > 0) {
+      this.pools.push({ x: target.x, y: target.y, r: u.poolRadius, dps: u.poolDps, slow: u.poolSlow, ticks: u.poolTicks });
+    }
+    u.cooldown = u.attackInterval;
+    u.attackTick = this.tickCount;
+    if (u.weapon === 'hitscan' || u.kind === 'carbine') {
+      this.sound('weapon.carbine.fire', u.x, u.y);
+      this.events.push({ kind: 'tracer', id: 'weapon.carbine.fire', x: u.x, y: u.y, text: '', fx: u.x, fy: u.y, tx: target.x, ty: target.y });
+      this.sound('weapon.carbine.impact', target.x, target.y);
+    }
+    if (target.kind === 'stake') this.sound('env.stake.attacked', target.x, target.y);
+  }
+
+  private applyHit(u: Entity, target: Entity, damage: number): void {
+    if (target.dead) return;
+    target.hp -= resolveHit(
+      { damage, weapon: u.weapon, bonusLight: u.bonusLight, bonusStructure: u.bonusStructure },
+      { armor: target.armor, armorType: target.armorType },
+    );
+    if (target.hp <= 0) this.kill(target);
+  }
+
+  private updateBeam(u: Entity): void {
+    let target = this.index.get(u.beamId);
+    if (!target || target.dead || !this.sees(u, target) || !inWeaponRange(u.x, u.y, u.radius, target.x, target.y, target.radius, u.range)) {
+      if (u.sticky && target && !target.dead) {
+        u.beamTime = 0;
+      }
+      target = this.combatTarget(u) ?? undefined;
+      if (!target || !this.sees(u, target) || !inWeaponRange(u.x, u.y, u.radius, target.x, target.y, target.radius, u.range)) {
+        u.beamId = 0;
+        u.beamTime = 0;
+        return;
+      }
+      if (u.beamId !== target.id) u.beamTime = 0;
+      u.beamId = target.id;
+    }
+    const span = Math.max(1, u.beamTicks);
+    const ramp = Math.min(1, u.beamTime / span);
+    const dps = u.damage + (u.beamTo - u.damage) * ramp;
+    this.applyHit(u, target, dps / this.data.sim.tickHz);
+    u.beamTime = Math.min(span, u.beamTime + 1);
+    u.attackTick = this.tickCount;
+    this.events.push({ kind: 'tracer', id: 'fx_lens_beam', x: u.x, y: u.y, text: '', fx: u.x, fy: u.y, tx: target.x, ty: target.y });
+  }
+
+  private combatTarget(u: Entity): Entity | null {
+    if (u.team === 'bug') {
+      const target = this.index.get(u.targetId);
+      return target && !target.dead ? target : null;
+    }
+    if (u.structure && u.targeting === 'cluster') return this.densest(u);
+    const order = u.orders[0];
+    if (order?.type === 'attack') {
+      const target = this.index.get(order.targetId);
+      if (!target || target.dead) {
+        this.finishOrder(u);
+        return null;
+      }
+      return target;
+    }
+    if (order?.type === 'move') return null;
+    if (u.attackMove) return this.acquire(u, u.sight, false);
+    if (u.autoAcquire && (u.hold || !u.hasGoal)) return this.acquire(u, u.range, true);
+    return null;
+  }
+
+  private acquire(u: Entity, limit: number, weaponEdges: boolean): Entity | null {
+    let best: Entity | null = null;
+    let bestScore = Infinity;
+    for (const e of this.entities) {
+      if (e.dead || e.team === u.team || e.team === 'neutral' || e.kind === 'seam' || e.kind === 'thicket' || e.kind === 'welt') continue;
+      if (!this.sees(u, e)) continue;
+      const center = Math.hypot(e.x - u.x, e.y - u.y);
+      if (weaponEdges) {
+        if (!inWeaponRange(u.x, u.y, u.radius, e.x, e.y, e.radius, limit)) continue;
+      } else if (center > limit) continue;
+      const score = (e.attacks ? 0 : 100000) + center;
+      if (score < bestScore) {
+        bestScore = score;
+        best = e;
+      }
+    }
+    return best;
+  }
+
+  private updateMovement(): void {
+    const hz = this.data.sim.tickHz;
+    for (const u of this.entities) {
+      if (u.dead || u.speed <= 0 || u.braced || u.braceLeft > 0) {
+        if (!u.dead && u.speed > 0) {
+          u.vx = 0;
+          u.vy = 0;
+        }
+        continue;
+      }
+      if (u.hold || u.wantsStop || u.job === 'mining' || u.job === 'dropping' || u.job === 'waiting') {
+        this.coast(u, true);
+        if (u.hold || u.job === 'mining' || u.job === 'dropping' || u.job === 'waiting') {
+          u.vx = 0;
+          u.vy = 0;
+        }
+        continue;
+      }
+      if (!u.hasGoal) {
+        this.coast(u, true);
+        if (Math.hypot(u.vx, u.vy) < 0.05) this.arrive(u);
+        continue;
+      }
+      this.settleSlot(u);
+      let tx = u.goalX;
+      let ty = u.goalY;
+      const mouth = this.gateMouth(u);
+      if (mouth) {
+        tx = mouth.x;
+        ty = mouth.y;
+      }
+      const goalDist = Math.hypot(u.goalX - u.x, u.goalY - u.y);
+      const direct = !u.path || u.path.length === 0 || segmentClear(this.grid, this.width, this.height, u.x, u.y, u.goalX, u.goalY, Math.max(0.05, u.radius * 0.85));
+      if (!direct && u.path && u.path.length > 0) {
+        while (u.pathIndex < u.path.length - 1 && Math.hypot(u.path[u.pathIndex].x - u.x, u.path[u.pathIndex].y - u.y) < 0.2) {
+          u.pathIndex++;
+        }
+        const wp = u.path[Math.min(u.pathIndex, u.path.length - 1)];
+        tx = wp.x;
+        ty = wp.y;
+      }
+      const dx = tx - u.x;
+      const dy = ty - u.y;
+      const dist = Math.hypot(dx, dy);
+      if (goalDist <= Math.max(0.08, u.speed / hz)) {
+        u.x = u.goalX;
+        u.y = u.goalY;
+        u.vx = 0;
+        u.vy = 0;
+        u.hasGoal = false;
+        this.arrive(u);
+        continue;
+      }
+      let dirX = dist > 1e-6 ? dx / dist : 0;
+      let dirY = dist > 1e-6 ? dy / dist : 0;
+      if (!u.ignoreCollision && u.phase <= 0 && !this.groupTravel(u)) {
+        const sep = this.separation(u);
+        dirX += sep.x * 1.6;
+        dirY += sep.y * 1.6;
+        const len = Math.hypot(dirX, dirY) || 1;
+        dirX /= len;
+        dirY /= len;
+      }
+      const slow = u.slowTicks > 0 ? 0.7 : 1;
+      const desiredX = dirX * u.speed * slow;
+      const desiredY = dirY * u.speed * slow;
+      const delta = u.speed / Math.max(1, u.accelTicks);
+      const stepped = approach(u.vx, u.vy, desiredX, desiredY, delta);
+      u.vx = stepped.x;
+      u.vy = stepped.y;
+      this.integrate(u, hz);
+    }
+  }
+
+  /** True while a group move is still on its way. Spacing waits until the unit arrives. */
+  private groupTravel(u: Entity): boolean {
+    if (!u.hasGoal) return false;
+    const order = u.orders[0];
+    return !!order && (order.type === 'move' || order.type === 'attackMove' || order.type === 'patrol');
+  }
+
+  /** Step aside only after arriving, or when the slot itself is blocked. Travelling units keep their slot. */
+  private settleSlot(u: Entity): void {
+    const order = u.orders[0];
+    if (!order || (order.type !== 'move' && order.type !== 'attackMove' && order.type !== 'patrol')) return;
+    if (order.type === 'attackMove' && u.targetId) return;
+    if (!u.hasGoal || !this.shouldClump(u, order.x, order.y)) return;
+    const dist = Math.hypot(u.x - u.goalX, u.y - u.goalY);
+    const blocked = circleBlocked(this.grid, this.width, this.height, u.goalX, u.goalY, u.radius);
+    if (dist > 0.35 && !blocked) return;
+    if (!blocked && this.slotOpen(u, u.goalX, u.goalY, order.x, order.y)) return;
+    const slot = this.looseSlot(u, order.x, order.y);
+    if (Math.hypot(slot.x - u.goalX, slot.y - u.goalY) < 0.04) return;
+    u.goalX = slot.x;
+    u.goalY = slot.y;
+    u.path = null;
+    u.pathIndex = 0;
+  }
+
+  private shouldClump(u: Entity, ox: number, oy: number): boolean {
+    for (const o of this.entities) {
+      if (o === u || o.dead || o.team !== 'player') continue;
+      if (o.kind !== 'rigger' && o.kind !== 'carbine' && o.kind !== 'gaff') continue;
+      const other = o.orders[0];
+      const sameOrder = !!other && (other.type === 'move' || other.type === 'attackMove' || other.type === 'patrol') && Math.hypot(other.x - ox, other.y - oy) < 0.2;
+      const arrived = !o.hasGoal && Math.hypot(o.x - ox, o.y - oy) < 2.2;
+      if (sameOrder || arrived) return true;
+    }
+    return false;
+  }
+
+  private looseSlot(u: Entity, ox: number, oy: number): { x: number; y: number } {
+    if (this.slotOpen(u, ox, oy, ox, oy)) return { x: ox, y: oy };
+    const gap = this.data.sim.clumpSpacing * (u.radius + u.radius);
+    for (let ring = 1; ring <= 4; ring++) {
+      const count = 6 * ring;
+      for (let i = 0; i < count; i++) {
+        const angle = (i / count) * Math.PI * 2;
+        const x = ox + Math.cos(angle) * gap * ring;
+        const y = oy + Math.sin(angle) * gap * ring;
+        if (this.slotOpen(u, x, y, ox, oy)) return { x, y };
+      }
+    }
+    return { x: u.x, y: u.y };
+  }
+
+  /** True when this spot leaves about 1.2 radii of room around units that are already here or ahead of us. */
+  private slotOpen(u: Entity, x: number, y: number, ox: number, oy: number): boolean {
+    if (circleBlocked(this.grid, this.width, this.height, x, y, u.radius)) return false;
+    for (const o of this.entities) {
+      const claim = this.claimedPoint(u, o, ox, oy);
+      if (!claim) continue;
+      const need = this.data.sim.clumpSpacing * (u.radius + o.radius);
+      if (Math.hypot(claim.x - x, claim.y - y) < need - 0.001) return false;
+    }
+    return true;
+  }
+
+  private claimedPoint(u: Entity, o: Entity, ox: number, oy: number): { x: number; y: number } | null {
+    if (o === u || o.dead || o.kind === 'seam' || o.kind === 'stake') return null;
+    const myDist = Math.hypot(u.x - ox, u.y - oy);
+    const otherDist = Math.hypot(o.x - ox, o.y - oy);
+    if (!o.hasGoal) return { x: o.x, y: o.y };
+    const closer = otherDist + 0.05 < myDist;
+    const tie = Math.abs(otherDist - myDist) <= 0.2 && o.id < u.id;
+    if (closer || tie) return { x: o.goalX, y: o.goalY };
+    return null;
+  }
+
+  private arrive(u: Entity): void {
+    const order = u.orders[0];
+    if (!order) return;
+    if (order.type === 'move') this.finishOrder(u);
+    else if (order.type === 'attackMove' && !this.acquire(u, u.sight, false)) this.finishOrder(u);
+    else if (order.type === 'patrol') {
+      u.patrolToB = !u.patrolToB;
+      const x = u.patrolToB ? u.patrolBx : u.patrolAx;
+      const y = u.patrolToB ? u.patrolBy : u.patrolAy;
+      this.setGoal(u, x, y);
+    }
+  }
+
+  private finishOrder(u: Entity): void {
+    u.orders.shift();
+    u.hasGoal = false;
+    u.path = null;
+    u.attackMove = false;
+    u.targetId = 0;
+    const next = u.orders[0];
+    if (next) this.startOrder(u, next);
+  }
+
+  private coast(u: Entity, stopping: boolean): void {
+    const delta = u.speed / Math.max(1, stopping ? u.decelTicks : u.accelTicks);
+    const stepped = approach(u.vx, u.vy, 0, 0, delta);
+    u.vx = stepped.x;
+    u.vy = stepped.y;
+    if (Math.hypot(u.vx, u.vy) > 0.02) this.integrate(u, this.data.sim.tickHz);
+    else {
+      u.vx = 0;
+      u.vy = 0;
+    }
+  }
+
+  private integrate(u: Entity, hz: number): void {
+    const nx = u.x + u.vx / hz;
+    const ny = u.y + u.vy / hz;
+    if (u.ignoreCollision || u.phase > 0 || !circleBlocked(this.grid, this.width, this.height, nx, ny, u.radius)) {
+      if (!circleBlocked(this.grid, this.width, this.height, nx, ny, u.radius * 0.4)) {
+        u.x = nx;
+        u.y = ny;
+        return;
+      }
+    }
+    if (!circleBlocked(this.grid, this.width, this.height, nx, u.y, u.radius)) u.x = nx;
+    else if (!circleBlocked(this.grid, this.width, this.height, u.x, ny, u.radius)) u.y = ny;
+  }
+
+  private separation(u: Entity): { x: number; y: number } {
+    if (this.nearOpenGate(u)) return { x: 0, y: 0 };
+    this.collectNear(u.x, u.y, u.radius + 0.9);
+    let sx = 0;
+    let sy = 0;
+    for (const o of this.near) {
+      if (o === u || o.dead || o.ignoreCollision || o.kind === 'seam') continue;
+      const dx = u.x - o.x;
+      const dy = u.y - o.y;
+      const d = Math.hypot(dx, dy) || 0.0001;
+      const min = u.radius + o.radius + (o.pushImmune ? 0.12 : 0.04);
+      if (d < min) {
+        const push = (min - d) / min;
+        sx += (dx / d) * push;
+        sy += (dy / d) * push;
+      }
+    }
+    return { x: sx, y: sy };
+  }
+
+  private resolveCollisions(): void {
+    this.rebuildHash();
+    const list = this.entities;
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 0; i < list.length; i++) {
+        const a = list[i];
+        if (a.dead || a.kind === 'seam' || a.kind === 'stake' || a.ignoreCollision || a.phase > 0) continue;
+        this.collectNear(a.x, a.y, a.radius + 0.8);
+        for (const b of this.near) {
+          if (b.id <= a.id || b.dead || b.kind === 'seam' || b.kind === 'stake') continue;
+          if (b.ignoreCollision || b.phase > 0) continue;
+          if (this.nearOpenGate(a) || this.nearOpenGate(b)) continue;
+          if (this.groupTravel(a) || this.groupTravel(b)) continue;
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          const d = Math.hypot(dx, dy) || 0.0001;
+          const min = a.radius + b.radius;
+          const overlap = min - d;
+          if (overlap <= 0) continue;
+          const nx = dx / d;
+          const ny = dy / d;
+          if (a.pushImmune && b.pushImmune) continue;
+          if (a.pushImmune) this.shove(b, nx * overlap, ny * overlap);
+          else if (b.pushImmune) this.shove(a, -nx * overlap, -ny * overlap);
+          else {
+            this.shove(a, -nx * overlap * 0.5, -ny * overlap * 0.5);
+            this.shove(b, nx * overlap * 0.5, ny * overlap * 0.5);
+          }
+        }
+      }
+    }
+  }
+
+  private shove(u: Entity, dx: number, dy: number): void {
+    const nx = u.x + dx;
+    const ny = u.y + dy;
+    if (!circleBlocked(this.grid, this.width, this.height, nx, ny, u.radius * 0.9)) {
+      u.x = nx;
+      u.y = ny;
+    }
+  }
+
+  private updateFacingAndAnim(): void {
+    const maxTurn = ((this.data.sim.turnDegreesPerSecond * Math.PI) / 180) / this.data.sim.tickHz;
+    for (const u of this.entities) {
+      if (u.dead) {
+        u.anim = 'death';
+        continue;
+      }
+      if (u.constructLeft > 0) {
+        u.anim = 'construction';
+        continue;
+      }
+      let desired = u.facing;
+      const target = this.index.get(u.targetId);
+      if (target && !target.dead && (u.wantsStop || u.attackTick === this.tickCount)) {
+        desired = screenAngle(target.x - u.x, target.y - u.y);
+      } else if (Math.hypot(u.vx, u.vy) > 0.15) {
+        desired = screenAngle(u.vx, u.vy);
+      }
+      u.facing = turnTo(u.facing, desired, maxTurn);
+      if (u.job === 'repair') u.anim = 'repair';
+      else if (u.braced || u.braceLeft > 0) u.anim = 'brace';
+      else if (u.job === 'mining' || u.job === 'dropping') u.anim = u.cargoKind === 'sedge' || this.index.get(u.seamId)?.kind === 'thicket' ? 'gather_sedge' : 'mine';
+      else if (u.attackTick === this.tickCount && Math.hypot(u.vx, u.vy) < u.speed * 0.45) u.anim = 'attack';
+      else if (Math.hypot(u.vx, u.vy) > 0.2 || u.hasGoal) u.anim = u.cargo > 0 ? (u.cargoKind === 'sedge' ? 'carry_sedge_move' : 'carry_move') : 'move';
+      else u.anim = u.cargo > 0 ? (u.cargoKind === 'sedge' ? 'carry_sedge_idle' : 'carry_idle') : 'idle';
+    }
+  }
+
+  private sweepCorpses(): void {
+    const fade = Math.round(this.data.sim.deathFadeSeconds * this.data.sim.tickHz);
+    for (let i = this.entities.length - 1; i >= 0; i--) {
+      const e = this.entities[i];
+      if (!e.dead || e.kind === 'stake') continue;
+      if (this.tickCount - e.deathTick < fade) continue;
+      this.entities.splice(i, 1);
+      this.index.delete(e.id);
+    }
+  }
+
+  private kill(e: Entity): void {
+    if (e.dead) return;
+    e.dead = true;
+    e.hp = 0;
+    e.deathTick = this.tickCount;
+    e.vx = 0;
+    e.vy = 0;
+    e.hasGoal = false;
+    e.orders = [];
+    e.ignoreCollision = true;
+    e.pushImmune = true;
+    e.anim = 'death';
+    e.job = 'none';
+    if (e.kind === 'burr') {
+      this.burrsKilled++;
+      this.sound('unit.burr.death', e.x, e.y);
+    }
+    if (e.team === 'bug') this.enemiesKilled++;
+    if (e.structure && e.footW > 0) this.paintFoot(e, false);
+    if (e.kind === 'seam') this.removeSeam(e);
+    if (e.kind === 'stake') {
+      this.stakeLost = true;
+      this.events.push({
+        kind: 'stake-lost',
+        id: 'stake-lost',
+        x: e.x,
+        y: e.y,
+        text: this.data.strings.stakeLost,
+        fx: 0,
+        fy: 0,
+        tx: 0,
+        ty: 0,
+      });
+    }
+  }
+
+  private updateFog(): void {
+    for (let i = 0; i < this.fog.length; i++) {
+      if (this.fog[i] === 2) this.fog[i] = 1;
+    }
+    for (const e of this.entities) {
+      if (e.dead || e.team !== 'player' || e.sight <= 0) continue;
+      if (e.kind === 'seam') continue;
+      const r = e.sight;
+      const x0 = Math.max(0, Math.floor(e.x - r));
+      const x1 = Math.min(this.width - 1, Math.floor(e.x + r));
+      const y0 = Math.max(0, Math.floor(e.y - r));
+      const y1 = Math.min(this.height - 1, Math.floor(e.y + r));
+      for (let y = y0; y <= y1; y++) {
+        for (let x = x0; x <= x1; x++) {
+          const cx = x + 0.5;
+          const cy = y + 0.5;
+          if ((cx - e.x) * (cx - e.x) + (cy - e.y) * (cy - e.y) <= r * r && this.tileVisibleTo(e, x, y)) {
+            this.fog[idx(x, y, this.width)] = 2;
+          }
+        }
+      }
+    }
+    for (const flare of this.flares) {
+      if (flare.until < this.tickCount) continue;
+      const radius = flare.radius;
+      const fx0 = Math.max(0, Math.floor(flare.x - radius));
+      const fx1 = Math.min(this.width - 1, Math.floor(flare.x + radius));
+      const fy0 = Math.max(0, Math.floor(flare.y - radius));
+      const fy1 = Math.min(this.height - 1, Math.floor(flare.y + radius));
+      for (let y = fy0; y <= fy1; y++) {
+        for (let x = fx0; x <= fx1; x++) {
+          const dx = x + 0.5 - flare.x;
+          const dy = y + 0.5 - flare.y;
+          if (dx * dx + dy * dy <= radius * radius) this.fog[idx(x, y, this.width)] = 2;
+        }
+      }
+    }
+  }
+
+  private strikePoint(u: Entity, target: Entity): { x: number; y: number } {
+    const gap = Math.max(0.02, Math.min(u.range * 0.75, Math.max(0.02, u.range - 0.04)));
+    return this.contact(u.x, u.y, target, u.radius, gap);
+  }
+
+  private contact(fromX: number, fromY: number, target: Entity, selfR: number, gap: number): { x: number; y: number } {
+    let dx = fromX - target.x;
+    let dy = fromY - target.y;
+    const len = Math.hypot(dx, dy) || 1;
+    dx /= len;
+    dy /= len;
+    const dist = target.radius + selfR + gap;
+    let x = target.x + dx * dist;
+    let y = target.y + dy * dist;
+    if (circleBlocked(this.grid, this.width, this.height, x, y, selfR * 0.8)) {
+      const nudged = this.nudge(x, y, selfR);
+      x = nudged.x;
+      y = nudged.y;
+    }
+    return { x, y };
+  }
+
+  private nudge(x: number, y: number, radius: number): { x: number; y: number } {
+    if (!circleBlocked(this.grid, this.width, this.height, x, y, radius)) return { x, y };
+    for (let r = 0.35; r <= 3.2; r += 0.35) {
+      for (let step = 0; step < 10; step++) {
+        const ang = (step / 10) * Math.PI * 2;
+        const nx = x + Math.cos(ang) * r;
+        const ny = y + Math.sin(ang) * r;
+        if (!circleBlocked(this.grid, this.width, this.height, nx, ny, radius)) return { x: nx, y: ny };
+      }
+    }
+    return { x, y };
+  }
+
+  private randomOpen(x0: number, y0: number, x1: number, y1: number): { x: number; y: number } {
+    for (let n = 0; n < 40; n++) {
+      const x = x0 + this.rng() * (x1 - x0);
+      const y = y0 + this.rng() * (y1 - y0);
+      if (!circleBlocked(this.grid, this.width, this.height, x, y, 0.3)) return { x, y };
+    }
+    return { x: x0 + 1, y: y0 + 1 };
+  }
+
+  private rebuildHash(): void {
+    for (const key of this.bucketKeys) {
+      const list = this.buckets.get(key);
+      if (list) list.length = 0;
+    }
+    this.bucketKeys.length = 0;
+    for (const e of this.entities) {
+      if (e.dead && e.kind !== 'stake') continue;
+      const key = Math.floor(e.x / CELL) * 10007 + Math.floor(e.y / CELL);
+      let list = this.buckets.get(key);
+      if (!list) {
+        list = [];
+        this.buckets.set(key, list);
+      }
+      if (list.length === 0) this.bucketKeys.push(key);
+      list.push(e);
+    }
+  }
+
+  private collectNear(x: number, y: number, rad: number): void {
+    this.near.length = 0;
+    const reach = Math.ceil(rad / CELL);
+    const cx = Math.floor(x / CELL);
+    const cy = Math.floor(y / CELL);
+    for (let dy = -reach; dy <= reach; dy++) {
+      for (let dx = -reach; dx <= reach; dx++) {
+        const list = this.buckets.get((cx + dx) * 10007 + (cy + dy));
+        if (!list) continue;
+        for (const e of list) this.near.push(e);
+      }
+    }
+  }
+
+
+  private secs(seconds: number): number {
+    return Math.round(seconds * this.data.sim.tickHz);
+  }
+
+  /** Spawns a unit for tests and for the wave director. */
+  spawn(kind: string, team: Team, x: number, y: number): Entity {
+    return this.spawnUnit(kind, team, x, y, false);
+  }
+
+  /** Places a building. A completed building is ready immediately. */
+  placeBuilding(id: string, tileX: number, tileY: number, complete = false): Entity | null {
+    return this.placeStructure(id, tileX, tileY, complete);
+  }
+
+  issueBuild(building: string, tiles: { x: number; y: number }[]): void {
+    this.pending.push({ kind: 'build', building, tiles });
+  }
+
+  issueUpgrade(id: number, path: string): void {
+    this.pending.push({ kind: 'upgrade', id, path });
+  }
+
+  issueGate(id: number): void {
+    this.pending.push({ kind: 'gate', id });
+  }
+
+  issueLock(id: number): void {
+    this.pending.push({ kind: 'lock', id });
+  }
+
+  issueFlare(x: number, y: number): void {
+    this.pending.push({ kind: 'flare', x, y });
+  }
+
+  issueBrace(ids: number[]): void {
+    this.pending.push({ kind: 'brace', ids: ids.slice() });
+  }
+
+  issueCallEarly(): void {
+    this.pending.push({ kind: 'call-early' });
+  }
+
+  issueCancelBuild(id: number): void {
+    this.pending.push({ kind: 'cancel-build', id });
+  }
+
+  sees(viewer: Entity, target: Entity): boolean {
+    return this.tileVisibleTo(viewer, Math.floor(target.x), Math.floor(target.y));
+  }
+
+  waveInfo(): { wave: number; seconds: number; threat: number; fighting: boolean; eliteSoon: boolean; bossSoon: boolean } {
+    const wave = this.fighting && this.waveRoster ? this.waveRoster.wave : this.nextPack;
+    const ahead = waveRoster(wave + 2);
+    const until = this.fighting ? this.fightUntil : this.nextPackTick;
+    const roster = this.waveRoster ?? waveRoster(Math.max(1, this.nextPack));
+    return {
+      wave,
+      seconds: Math.max(0, (until - this.tickCount) / this.data.sim.tickHz),
+      threat: rosterThreat(roster),
+      fighting: this.fighting,
+      eliteSoon: ahead.elite,
+      bossSoon: ahead.boss,
+    };
+  }
+
+  /** Shows a one-line reason. ui.error has no recording, so this stays silent. */
+  private say(text: string): void {
+    this.notice = text;
+    this.events.push({ kind: 'alert', id: 'ui.error', x: 0, y: 0, text, fx: 0, fy: 0, tx: 0, ty: 0 });
+  }
+
+  private requirementText(unit: string): string {
+    if (unit === 'carbine') return this.data.strings.requiresRange;
+    if (unit === 'gaff') return this.data.strings.requiresYard;
+    return this.data.strings.requiresYard;
+  }
+
+  private findTrain(unit: string): TrainDef | undefined {
+    const onStake = this.data.stake.trains.find((entry) => entry.unit === unit);
+    if (onStake) return onStake;
+    for (const structure of Object.values(this.data.structures)) {
+      const train = structure.trains?.find((entry) => entry.unit === unit);
+      if (train) return train;
+    }
+    return undefined;
+  }
+
+  private trainOn(host: Entity, unit: string): TrainDef | undefined {
+    return this.data.structures[host.kind]?.trains?.find((entry) => entry.unit === unit);
+  }
+
+  /** Places each tile or says why it cannot. A missing requirement refuses the whole order. */
+  private buildAt(building: string, tiles: { x: number; y: number }[]): void {
+    const def = this.data.structures[building];
+    if (!def) return;
+    if (def.requires === 'yard' && !this.hasReady('yard')) {
+      this.say(this.data.strings.requiresYard);
+      return;
+    }
+    if (def.requires === 'stake' && (!this.stake || this.stake.dead)) {
+      this.say(this.data.strings.requiresStake);
+      return;
+    }
+    let placedAny = false;
+    let refused = false;
+    for (const tile of tiles) {
+      if (this.sinter < def.costS) {
+        this.say(this.data.strings.notEnoughSinter);
+        refused = true;
+        break;
+      }
+      if (this.sedge < def.costD) {
+        this.say(this.data.strings.notEnoughSedge);
+        refused = true;
+        break;
+      }
+      if (this.naphtha < def.costN) {
+        this.say(this.data.strings.notEnoughNaphtha);
+        refused = true;
+        break;
+      }
+      const placed = this.placeStructure(building, tile.x, tile.y, false);
+      if (!placed) {
+        this.say(this.data.strings.tileBlocked);
+        refused = true;
+        continue;
+      }
+      this.sinter -= def.costS;
+      this.sedge -= def.costD;
+      this.naphtha -= def.costN;
+      placedAny = true;
+    }
+    if (placedAny && !refused) this.notice = '';
+  }
+
+  private placeStructure(id: string, tileX: number, tileY: number, complete: boolean): Entity | null {
+    const def = this.data.structures[id];
+    if (!def) return null;
+    const [fw, fh] = def.footprint;
+    if (!this.footClear(tileX, tileY, fw, fh)) return null;
+    const seals = this.wouldSeal(tileX, tileY, fw, fh);
+    const entity = this.makeEntity(id as Kind, 'player', tileX + fw / 2, tileY + fh / 2);
+    entity.name = def.name;
+    entity.hp = def.hp;
+    entity.maxHp = def.hp;
+    entity.armor = def.armor;
+    entity.baseArmor = def.armor;
+    entity.armorType = def.armorType;
+    entity.radius = def.radius;
+    entity.sight = id === 'sconce' ? this.data.phase2.lampRadius : def.sight;
+    entity.sprite = def.sprite;
+    entity.mark = def.mark;
+    entity.structure = true;
+    entity.footW = fw;
+    entity.footH = fh;
+    entity.tileX = tileX;
+    entity.tileY = tileY;
+    entity.costS = def.costS;
+    entity.costD = def.costD;
+    entity.costN = def.costN;
+    entity.supplyProvided = def.supplyProvided;
+    entity.constructTotal = def.time;
+    entity.constructLeft = complete ? 0 : def.time;
+    entity.operational = complete;
+    if (def.attacks) {
+      entity.attacks = complete;
+      entity.damage = def.damage ?? 0;
+      entity.range = def.range ?? 0;
+      entity.attackInterval = def.cooldown ?? 1;
+      entity.weapon = def.weapon ?? '';
+      entity.hitscan = def.weapon === 'hitscan' || def.weapon === 'kinetic';
+      entity.autoAcquire = true;
+      entity.targeting = 'nearest';
+    }
+    this.paintFoot(entity, true);
+    this.entities.push(entity);
+    this.index.set(entity.id, entity);
+    if (seals) {
+      this.sealText = this.data.strings.sealsStake;
+      this.events.push({ kind: 'alert', id: 'alert.seal', x: entity.x, y: entity.y, text: this.sealText, fx: 0, fy: 0, tx: 0, ty: 0 });
+    }
+    return entity;
+  }
+
+  private footClear(tileX: number, tileY: number, fw: number, fh: number): boolean {
+    for (let y = tileY; y < tileY + fh; y++) {
+      for (let x = tileX; x < tileX + fw; x++) {
+        if (!inBounds(x, y, this.width, this.height) || this.grid[idx(x, y, this.width)] !== 0) return false;
+      }
+    }
+    return true;
+  }
+
+  private wouldSeal(tileX: number, tileY: number, fw: number, fh: number): boolean {
+    if (this.sealed()) return false;
+    for (let y = tileY; y < tileY + fh; y++) {
+      for (let x = tileX; x < tileX + fw; x++) this.grid[idx(x, y, this.width)] = 1;
+    }
+    const closed = this.sealed();
+    for (let y = tileY; y < tileY + fh; y++) {
+      for (let x = tileX; x < tileX + fw; x++) this.grid[idx(x, y, this.width)] = 0;
+    }
+    return closed;
+  }
+
+  private sealed(): boolean {
+    const stake = this.stake;
+    if (!stake) return false;
+    const start = this.nearestOpen(Math.floor(stake.x), Math.floor(stake.y));
+    if (!start) return true;
+    const seen = new Uint8Array(this.width * this.height);
+    const queue: { x: number; y: number }[] = [start];
+    seen[idx(start.x, start.y, this.width)] = 1;
+    const steps = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ];
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      if (cur.x === 0 || cur.y === 0 || cur.x === this.width - 1 || cur.y === this.height - 1) return false;
+      for (const step of steps) {
+        const x = cur.x + step[0];
+        const y = cur.y + step[1];
+        if (!inBounds(x, y, this.width, this.height) || seen[idx(x, y, this.width)]) continue;
+        if (this.grid[idx(x, y, this.width)] !== 0) continue;
+        seen[idx(x, y, this.width)] = 1;
+        queue.push({ x, y });
+      }
+    }
+    return true;
+  }
+
+  private nearestOpen(x: number, y: number): { x: number; y: number } | null {
+    for (let rad = 1; rad < 8; rad++) {
+      for (let dy = -rad; dy <= rad; dy++) {
+        for (let dx = -rad; dx <= rad; dx++) {
+          const nx = x + dx;
+          const ny = y + dy;
+          if (!inBounds(nx, ny, this.width, this.height)) continue;
+          if (this.grid[idx(nx, ny, this.width)] === 0) return { x: nx, y: ny };
+        }
+      }
+    }
+    return null;
+  }
+
+  private paintFoot(entity: Entity, blocked: boolean): void {
+    for (let y = entity.tileY; y < entity.tileY + entity.footH; y++) {
+      for (let x = entity.tileX; x < entity.tileX + entity.footW; x++) {
+        if (!inBounds(x, y, this.width, this.height)) continue;
+        const openGate = entity.kind === 'gate' && entity.gateOpen && x === entity.tileX && y === entity.tileY;
+        this.grid[idx(x, y, this.width)] = blocked && !openGate ? 1 : 0;
+      }
+    }
+    this.gridVersion++;
+  }
+
+  private hasReady(kind: Kind): boolean {
+    return this.entities.some((entity) => entity.kind === kind && !entity.dead && entity.operational);
+  }
+
+  private convertGate(id: number): void {
+    const wall = this.index.get(id);
+    if (!wall || wall.dead || wall.kind !== 'wattle' || !wall.operational) {
+      this.sound('ui.error', 0, 0);
+      return;
+    }
+    const axis = this.gateAxis(wall.tileX, wall.tileY);
+    if (!axis) {
+      this.events.push({ kind: 'alert', id: 'alert.gate', x: wall.x, y: wall.y, text: this.data.strings.gateRefused, fx: 0, fy: 0, tx: 0, ty: 0 });
+      this.sound('ui.error', wall.x, wall.y);
+      return;
+    }
+    const def = this.data.structures.gate;
+    if (this.sinter < def.costS) {
+      this.sound('ui.error', wall.x, wall.y);
+      return;
+    }
+    this.sinter -= def.costS;
+    wall.kind = 'gate';
+    wall.name = def.name;
+    wall.mark = def.mark;
+    wall.sprite = axis === 'h' ? 'gate_u' : 'gate_v';
+    wall.gateAxis = axis;
+    wall.costS += def.costS;
+    wall.constructTotal = def.time;
+    wall.constructLeft = def.time;
+    wall.operational = false;
+    wall.gateOpen = false;
+    wall.gateLocked = false;
+  }
+
+  private gateAxis(x: number, y: number): string | null {
+    const wall = (tx: number, ty: number) => this.entities.some((entity) => !entity.dead && entity.tileX === tx && entity.tileY === ty && (entity.kind === 'wattle' || entity.kind === 'gate'));
+    const horizontal = wall(x - 1, y) && wall(x + 1, y) && !wall(x, y - 1) && !wall(x, y + 1);
+    const vertical = wall(x, y - 1) && wall(x, y + 1) && !wall(x - 1, y) && !wall(x + 1, y);
+    if (horizontal) return 'h';
+    if (vertical) return 'v';
+    return null;
+  }
+
+  private toggleLock(id: number): void {
+    const gate = this.index.get(id);
+    if (!gate || gate.kind !== 'gate' || gate.dead) return;
+    gate.gateLocked = !gate.gateLocked;
+    if (gate.gateLocked) {
+      gate.gateOpen = false;
+      this.grid[idx(gate.tileX, gate.tileY, this.width)] = 1;
+    }
+  }
+
+  private updateGates(): void {
+    for (const gate of this.entities) {
+      if (gate.dead || gate.kind !== 'gate' || gate.constructLeft > 0) continue;
+      const open = !gate.gateLocked && this.friendlyNear(gate, this.data.phase2.gateOpenTiles);
+      if (open === gate.gateOpen) continue;
+      gate.gateOpen = open;
+      this.grid[idx(gate.tileX, gate.tileY, this.width)] = open ? 0 : 1;
+      this.gridVersion++;
+    }
+  }
+
+  private friendlyNear(gate: Entity, reach: number): boolean {
+    for (const unit of this.entities) {
+      if (unit.dead || unit.team !== 'player' || unit.structure || unit.speed <= 0) continue;
+      if (Math.hypot(unit.x - gate.x, unit.y - gate.y) <= reach) return true;
+    }
+    return false;
+  }
+
+  private nearOpenGate(unit: Entity): boolean {
+    return this.closestOpenGate(unit, 1.8) !== null;
+  }
+
+  /** Pulls a unit through the open tile so a clump files through instead of catching the jamb. */
+  private gateMouth(unit: Entity): { x: number; y: number } | null {
+    const gate = this.closestOpenGate(unit, 1.8);
+    if (!gate) return null;
+    const dx = unit.goalX - gate.x;
+    const dy = unit.goalY - gate.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const past = dx * (unit.x - gate.x) + dy * (unit.y - gate.y);
+    if (past > 0.15 * len) return null;
+    return { x: gate.x + (dx / len) * 0.7, y: gate.y + (dy / len) * 0.7 };
+  }
+
+  private closestOpenGate(unit: Entity, reach: number): Entity | null {
+    let best: Entity | null = null;
+    let bestD = reach;
+    for (const gate of this.entities) {
+      if (gate.dead || gate.kind !== 'gate' || !gate.gateOpen) continue;
+      const dist = Math.hypot(gate.x - unit.x, gate.y - unit.y);
+      if (dist < bestD) {
+        bestD = dist;
+        best = gate;
+      }
+    }
+    return best;
+  }
+
+  private updateConstruction(): void {
+    for (const entity of this.entities) {
+      if (entity.dead || entity.constructLeft <= 0) continue;
+      entity.constructLeft--;
+      if (entity.constructLeft > 0) continue;
+      entity.operational = true;
+      if (entity.weapon) entity.attacks = true;
+    }
+  }
+
+  private updateRepair(): void {
+    for (const unit of this.entities) {
+      if (unit.dead || unit.kind !== 'rigger' || unit.job !== 'repair') continue;
+      const target = this.index.get(unit.seamId);
+      if (!target || target.dead || target.hp >= target.maxHp) {
+        this.finishOrder(unit);
+        unit.job = 'none';
+        continue;
+      }
+      if (!this.atResource(unit, target)) continue;
+      const spec = this.repairOf(target);
+      if (!spec) continue;
+      const ticks = Math.max(1, this.secs(spec.seconds));
+      const sinterStep = spec.sinter / ticks;
+      const sedgeStep = spec.sedge / ticks;
+      if (this.sinter < sinterStep || this.sedge < sedgeStep) continue;
+      this.sinter -= sinterStep;
+      this.sedge -= sedgeStep;
+      target.hp = Math.min(target.maxHp, target.hp + target.maxHp / ticks);
+      if (target.hp >= target.maxHp - 0.01) {
+        target.hp = target.maxHp;
+        this.finishOrder(unit);
+        unit.job = 'none';
+      }
+    }
+  }
+
+  private repairOf(target: Entity): { sinter: number; sedge: number; seconds: number } | null {
+    const table = this.data.phase2.repair;
+    if (target.kind === 'stake') return table.stake;
+    if (target.kind === 'wattle') return table.wattle;
+    if (target.kind === 'gate') return table.gate;
+    if (target.kind === 'sconce') return table.sconce;
+    return null;
+  }
+
+  private updateBrace(): void {
+    for (const unit of this.entities) {
+      if (unit.dead || unit.kind !== 'gaff' || unit.braceLeft <= 0) continue;
+      unit.vx = 0;
+      unit.vy = 0;
+      unit.braceLeft--;
+      if (unit.braceLeft > 0) continue;
+      unit.braced = true;
+      unit.armor = unit.baseArmor + unit.braceArmor;
+      unit.pushImmune = true;
+      unit.hasGoal = false;
+    }
+  }
+
+  private toggleBrace(ids: number[]): void {
+    for (const id of ids) {
+      const unit = this.index.get(id);
+      if (!unit || unit.dead || unit.kind !== 'gaff') continue;
+      if (unit.braced || unit.braceLeft > 0) {
+        unit.braced = false;
+        unit.braceLeft = 0;
+        unit.armor = unit.baseArmor;
+        unit.pushImmune = false;
+      } else {
+        unit.braceLeft = this.secs(this.data.units.gaff?.braceSeconds ?? 1);
+        unit.vx = 0;
+        unit.vy = 0;
+        unit.hasGoal = false;
+      }
+    }
+  }
+
+  private updatePools(): void {
+    for (let i = this.pools.length - 1; i >= 0; i--) {
+      const pool = this.pools[i];
+      pool.ticks--;
+      for (const entity of this.entities) {
+        if (entity.dead || entity.team !== 'bug') continue;
+        if (Math.hypot(entity.x - pool.x, entity.y - pool.y) > pool.r + entity.radius) continue;
+        entity.slowTicks = 2;
+        const fire = entity.armorType === 'Armored' || entity.armorType === 'Massive' ? 0.5 : 1;
+        entity.hp -= (pool.dps / this.data.sim.tickHz) * fire;
+        if (entity.hp <= 0) this.kill(entity);
+      }
+      if (pool.ticks <= 0) this.pools.splice(i, 1);
+    }
+  }
+
+  private rechargeFlare(): void {
+    const max = this.data.phase2.flare.charges;
+    if (this.flareCharges >= max) {
+      this.flareRecharge = 0;
+      return;
+    }
+    if (this.flareRecharge <= 0) this.flareRecharge = this.secs(this.data.phase2.flare.rechargeSeconds);
+    this.flareRecharge--;
+    if (this.flareRecharge <= 0) this.flareCharges = Math.min(max, this.flareCharges + 1);
+  }
+
+  private castFlare(x: number, y: number): void {
+    const stake = this.stake;
+    const flare = this.data.phase2.flare;
+    if (!stake || this.flareCharges <= 0 || Math.hypot(x - stake.x, y - stake.y) > flare.range) {
+      this.sound('ui.error', x, y);
+      return;
+    }
+    this.flareCharges--;
+    this.flares.push({ x, y, radius: flare.radius, until: this.tickCount + this.secs(flare.durationSeconds) });
+  }
+
+  private callEarly(): void {
+    if (this.fighting || this.stakeLost) return;
+    const skipped = Math.max(0, (this.nextPackTick - this.tickCount) / this.data.sim.tickHz);
+    this.sinter += skipped * this.data.phase2.waves.callEarlySinterPerSecond;
+    this.nextPackTick = this.tickCount;
+    this.events.push({
+      kind: 'alert',
+      id: 'alert.call',
+      x: this.stake?.x ?? 0,
+      y: this.stake?.y ?? 0,
+      text: this.data.strings.callEarly,
+      fx: 0,
+      fy: 0,
+      tx: 0,
+      ty: 0,
+    });
+  }
+
+  private cancelBuild(id: number): void {
+    const entity = this.index.get(id);
+    if (!entity || entity.dead || entity.constructLeft <= 0) return;
+    if (entity.kind === 'gate') {
+      this.sinter += this.data.structures.gate.costS;
+      entity.kind = 'wattle';
+      entity.name = this.data.structures.wattle.name;
+      entity.sprite = 'wattle';
+      entity.mark = this.data.structures.wattle.mark;
+      entity.constructLeft = 0;
+      entity.operational = true;
+      return;
+    }
+    this.sinter += entity.costS;
+    this.sedge += entity.costD;
+    this.naphtha += entity.costN;
+    this.paintFoot(entity, false);
+    entity.footW = 0;
+    this.kill(entity);
+  }
+
+  private upgradeSconce(id: number, path: string): void {
+    const sconce = this.index.get(id);
+    const def = this.data.structures.sconce?.paths?.[path] as SconcePath | undefined;
+    if (!sconce || sconce.dead || sconce.kind !== 'sconce' || !sconce.operational || sconce.pathName || !def) {
+      this.sound('ui.error', sconce?.x ?? 0, sconce?.y ?? 0);
+      return;
+    }
+    if (this.sinter < def.costS) {
+      this.say(this.data.strings.notEnoughSinter);
+      return;
+    }
+    if (this.naphtha < def.costN) {
+      this.say(this.data.strings.notEnoughNaphtha);
+      return;
+    }
+    this.sinter -= def.costS;
+    this.naphtha -= def.costN;
+    sconce.pathName = path;
+    sconce.constructLeft = def.time;
+    sconce.constructTotal = def.time;
+    sconce.operational = false;
+    sconce.attacks = false;
+    sconce.name = def.name;
+    sconce.sprite = def.sprite;
+    sconce.maxHp = def.hp;
+    sconce.hp = def.hp;
+    sconce.damage = def.damage;
+    sconce.range = def.range;
+    sconce.attackInterval = def.cooldown;
+    sconce.weapon = def.weapon;
+    sconce.hitscan = def.weapon === 'hitscan';
+    sconce.bonusLight = def.bonusLight ?? 0;
+    sconce.beamTo = def.beamTo ?? def.damage;
+    sconce.beamTicks = def.beamTicks ?? 90;
+    sconce.sticky = def.sticky === true;
+    sconce.naphthaPerShot = def.naphtha ?? 0;
+    sconce.poolRadius = def.poolRadius ?? 0;
+    sconce.poolDps = def.poolDps ?? 0;
+    sconce.poolTicks = def.poolTicks ?? 0;
+    sconce.poolSlow = def.poolSlow ?? 0;
+    sconce.targeting = def.targeting ?? 'nearest';
+    sconce.autoAcquire = true;
+  }
+
+  private regrowSedge(): void {
+    const perTick = this.data.phase2.sedgeRegrowPerMinute / 60 / this.data.sim.tickHz;
+    for (const entity of this.entities) {
+      if (entity.dead || entity.kind !== 'thicket') continue;
+      entity.seamAmount = Math.min(entity.maxHp, entity.seamAmount + perTick);
+      entity.hp = entity.seamAmount;
+    }
+  }
+
+  private beginWave(): void {
+    const roster = waveRoster(this.nextPack);
+    this.waveRoster = roster;
+    this.fighting = true;
+    this.pulsesDone = 0;
+    this.nextPulseTick = this.tickCount;
+    this.remainBurr = roster.burr;
+    this.remainScute = roster.scute;
+    this.remainQuill = roster.quill;
+    this.remainHard = roster.hardened;
+    const pack = roster.packBurr + roster.packScute + roster.packQuill;
+    this.packSpawned = pack === 0;
+    this.packSpawnTick = this.tickCount + this.secs(this.data.phase2.waves.packTelegraphSeconds);
+    this.fightUntil = this.tickCount + this.secs(this.data.phase2.waves.maxWaveSeconds);
+    this.announceWelts();
+    const welt = this.announcedWelts[0];
+    if (!welt) return;
+    this.lastAlertX = welt.x;
+    this.lastAlertY = welt.y;
+    this.lastAlertText = this.data.strings.packAlert;
+    this.hasAlert = true;
+    this.events.push({ kind: 'alert', id: 'alert.pack_spawned', x: welt.x, y: welt.y, text: this.data.strings.packAlert, fx: 0, fy: 0, tx: 0, ty: 0 });
+  }
+
+  private spawnWavePieces(): void {
+    const waves = this.data.phase2.waves;
+    if (this.pulsesDone < waves.pulses && this.tickCount >= this.nextPulseTick) {
+      const left = waves.pulses - this.pulsesDone;
+      this.emitGroup(Math.ceil(this.remainBurr / left), Math.ceil(this.remainScute / left), Math.ceil(this.remainQuill / left), Math.ceil(this.remainHard / left), false);
+      this.pulsesDone++;
+      this.nextPulseTick += this.secs(waves.pulseGapSeconds);
+    }
+    const roster = this.waveRoster;
+    if (roster && !this.packSpawned && this.tickCount >= this.packSpawnTick) {
+      this.emitGroup(roster.packBurr, roster.packScute, roster.packQuill, 0, true);
+      this.packSpawned = true;
+      const welt = this.announcedWelts[0];
+      if (welt) {
+        this.events.push({ kind: 'alert', id: 'alert.pack', x: welt.x, y: welt.y, text: this.data.strings.packIncoming, fx: 0, fy: 0, tx: 0, ty: 0 });
+      }
+    }
+  }
+
+  private emitGroup(burr: number, scute: number, quill: number, hard: number, tight: boolean): void {
+    let takeB = burr;
+    let takeS = scute;
+    let takeQ = quill;
+    let takeH = hard;
+    if (!tight) {
+      takeB = Math.min(burr, this.remainBurr);
+      takeS = Math.min(scute, this.remainScute);
+      takeQ = Math.min(quill, this.remainQuill);
+      takeH = Math.min(hard, this.remainHard);
+      this.remainBurr -= takeB;
+      this.remainScute -= takeS;
+      this.remainQuill -= takeQ;
+      this.remainHard -= takeH;
+    }
+    const bodies: string[] = [];
+    for (let i = 0; i < takeH; i++) bodies.push('scuteHardened');
+    for (let i = 0; i < takeS; i++) bodies.push('scute');
+    for (let i = 0; i < takeQ; i++) bodies.push('quill');
+    for (let i = 0; i < takeB; i++) bodies.push('burr');
+    if (bodies.length === 0 || this.announcedWelts.length === 0) return;
+    const welt = this.announcedWelts[Math.floor(this.rng() * this.announcedWelts.length)];
+    bodies.forEach((kind, index) => {
+      const angle = (index / bodies.length) * Math.PI * 2;
+      const radius = tight ? 0.45 : 0.6 + this.rng() * 1.4;
+      const unit = this.spawnUnit(kind, 'bug', welt.x + Math.cos(angle) * radius, welt.y + Math.sin(angle) * radius, false);
+      if (this.stake) this.setGoal(unit, this.stake.x, this.stake.y);
+    });
+  }
+
+  private announceWelts(): void {
+    const wave = this.fighting && this.waveRoster ? this.waveRoster.wave : this.nextPack;
+    const count = weltCount(wave);
+    this.announcedWelts.splice(0, this.announcedWelts.length, ...this.welts.slice(0, count));
+  }
+
+  private bugsLeft(): number {
+    let count = 0;
+    for (const entity of this.entities) if (!entity.dead && entity.team === 'bug') count++;
+    return count;
+  }
+
+  private orderBreach(unit: Entity): void {
+    let best: Entity | null = null;
+    let bestCost = Infinity;
+    for (const entity of this.entities) {
+      if (entity.dead || (entity.kind !== 'wattle' && entity.kind !== 'gate')) continue;
+      const cost = entity.costS + entity.costD + entity.hp / 1000;
+      if (cost < bestCost) {
+        bestCost = cost;
+        best = entity;
+      }
+    }
+    if (!best) return;
+    unit.breaching = true;
+    unit.breachId = best.id;
+    unit.targetId = best.id;
+    this.setGoal(unit, best.x, best.y);
+  }
+
+  private nearbyPlateau(unit: Entity): { x: number; y: number } | null {
+    let best: { x: number; y: number } | null = null;
+    let bestD = Infinity;
+    const stake = this.stake;
+    for (let y = Math.floor(unit.y) - 8; y <= Math.floor(unit.y) + 8; y++) {
+      for (let x = Math.floor(unit.x) - 8; x <= Math.floor(unit.x) + 8; x++) {
+        if (!inBounds(x, y, this.width, this.height) || this.elevation[idx(x, y, this.width)] === 0) continue;
+        if (this.grid[idx(x, y, this.width)] !== 0) continue;
+        const cx = x + 0.5;
+        const cy = y + 0.5;
+        const score = Math.hypot(cx - unit.x, cy - unit.y) + (stake ? Math.hypot(cx - stake.x, cy - stake.y) * 0.15 : 0);
+        if (score < bestD) {
+          bestD = score;
+          best = { x: cx, y: cy };
+        }
+      }
+    }
+    return best;
+  }
+
+  private densest(unit: Entity): Entity | null {
+    let best: Entity | null = null;
+    let bestScore = -1;
+    for (const enemy of this.entities) {
+      if (enemy.dead || enemy.team === unit.team || enemy.team === 'neutral' || enemy.kind === 'seam' || enemy.kind === 'thicket' || enemy.kind === 'welt') continue;
+      if (!this.sees(unit, enemy) || !inWeaponRange(unit.x, unit.y, unit.radius, enemy.x, enemy.y, enemy.radius, unit.range)) continue;
+      let near = 0;
+      for (const other of this.entities) {
+        if (other.dead || other.team !== 'bug') continue;
+        if (Math.hypot(other.x - enemy.x, other.y - enemy.y) <= (unit.poolRadius || 1.25)) near++;
+      }
+      if (near > bestScore) {
+        bestScore = near;
+        best = enemy;
+      }
+    }
+    return best;
+  }
+
+  private elevationAt(x: number, y: number): number {
+    const tx = Math.floor(x);
+    const ty = Math.floor(y);
+    if (!inBounds(tx, ty, this.width, this.height)) return 0;
+    return this.elevation[idx(tx, ty, this.width)];
+  }
+
+  private tileVisibleTo(viewer: Entity, tx: number, ty: number): boolean {
+    if (!inBounds(tx, ty, this.width, this.height)) return false;
+    const tileHigh = this.elevation[idx(tx, ty, this.width)] > 0;
+    const viewerHigh = this.elevationAt(viewer.x, viewer.y) > 0;
+    if (tileHigh && !viewerHigh && !this.flareCovers(tx, ty)) return false;
+    return true;
+  }
+
+  private flareCovers(tx: number, ty: number): boolean {
+    for (const flare of this.flares) {
+      if (flare.until < this.tickCount) continue;
+      const dx = tx + 0.5 - flare.x;
+      const dy = ty + 0.5 - flare.y;
+      if (dx * dx + dy * dy <= flare.radius * flare.radius) return true;
+    }
+    return false;
+  }
+
+  private sound(id: string, x: number, y: number): void {
+    this.events.push({ kind: 'sound', id, x, y, text: '', fx: x, fy: y, tx: 0, ty: 0 });
+  }
+}
+
+function approach(vx: number, vy: number, dx: number, dy: number, maxDelta: number): { x: number; y: number } {
+  const ex = dx - vx;
+  const ey = dy - vy;
+  const len = Math.hypot(ex, ey);
+  if (len <= maxDelta || len === 0) return { x: dx, y: dy };
+  const scale = maxDelta / len;
+  return { x: vx + ex * scale, y: vy + ey * scale };
+}
+
+export function screenAngle(vx: number, vy: number): number {
+  return Math.atan2((vx + vy) * 0.5, vx - vy);
+}
+
+function turnTo(current: number, desired: number, maxStep: number): number {
+  let diff = desired - current;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  if (Math.abs(diff) <= maxStep) return desired;
+  return current + Math.sign(diff) * maxStep;
+}
+
+export function hashState(world: World): string {
+  let h = 2166136261;
+  const mix = (n: number) => {
+    h ^= n | 0;
+    h = Math.imul(h, 16777619);
+  };
+  mix(world.tickCount);
+  mix(Math.round(world.sinter));
+  mix(world.burrsKilled);
+  mix(world.nextPack);
+  mix(world.production.length);
+  for (const item of world.production) mix(item.remaining);
+  for (const e of world.entities) {
+    mix(e.id);
+    mix(e.kind.charCodeAt(0));
+    mix(Math.round(e.x * 1000));
+    mix(Math.round(e.y * 1000));
+    mix(Math.round(e.hp * 10));
+    mix(e.cargo);
+    mix(e.seamAmount);
+    mix(e.dead ? 1 : 0);
+    mix(e.job.charCodeAt(0));
+  }
+  return (h >>> 0).toString(16);
+}

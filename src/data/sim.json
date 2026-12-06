@@ -1,0 +1,12 @@
+{
+  "tickHz": 22.4,
+  "supplyCap": 200,
+  "orderQueueMax": 16,
+  "productionQueueMax": 5,
+  "deathFadeSeconds": 10,
+  "turnDegreesPerSecond": 1440,
+  "formationCompactRadius": 4,
+  "groupSlotSpacing": 0.62,
+  "clumpSpacing": 1.2,
+  "rallyPulseSeconds": 1
+}
