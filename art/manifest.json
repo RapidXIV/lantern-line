@@ -1,5 +1,5 @@
 {
- "version": "phase3a-3 (full kit: Phase 1 + Phase 2 + Phase 3a vent/Derrick/Hardpan/Cairn; D68 docs: D49/D51 sizes and stocks; Ledger addendum; Fray addendum; D76 enemy palette v2)",
+ "version": "phase3b-2 (phase3b-1 + Ashlar Gate rest band dimmed to #08506A tc-shadow (~42% value) in all door states and toggle; lock still the brass pip, no extra tint; pillars untrimmed; UI/UX review Dec 5 2026 PT, provisional)",
  "authority": "D33: this manifest is authoritative for cells, pivots, frames, footprints and radii (GDD \u00a713.1 points here)",
  "palette": "palette_b (48 colours, mockups/palette_b.md) + palette_b_enemy_v2 extension (+16 enemy hues, mockups/palette_b_enemy_v2.md) = 64",
  "grid": {
@@ -26,7 +26,7 @@
   "phase": "phase = 1, 2 or 3: the production phase that delivered the asset (anims/keys added later carry their own 'phase' or a _p3 suffix); status 'phase-3-ready' = in GDD \u00a713.2 Phase 3 scope, delivered early.",
   "turrets": "kind 'turret' (Sconce family): 8 unique facing rows in 'directions' order, mirror = false (art_v5).",
   "provisional": "provisional: true = placeholder size until Balance Bot confirms; the fields are listed in provisional_fields (edit SIZES in src/build_phase3a.py). Hardpan footprints were confirmed in phase3_balance_draft.md \u00a70 / D51; no current asset is provisional.",
-  "picking": "click picking is alpha-accurate against the sprite (D58/D60). Recommended threshold: alpha >= 128 (D68). A 28x28 px minimum pad applies around the pivot at 1x. Assets or states with pickable: false are not click targets (vent ground_p3, expansion_site decal, cairn_site_marker, quarried-out Hardpan)."
+  "picking": "click picking is alpha-accurate against the sprite (D58/D60). Recommended threshold: alpha >= 128 (D68). A 28x28 px minimum pad applies around the pivot at 1x. Assets or states with pickable: false are not click targets (vent ground_p3, expansion_site decal, cairn_site_marker, quarried-out Hardpan); also pickable: false: common pearls, the dropped-pearl highlight, Granuloma remains (crack f5), pearl_drop_highlight (D84 / D86)."
  },
  "assets": [
   {
@@ -3908,7 +3908,1481 @@
     "status": "D76 approved recolour",
     "shared": "shared enemy identity: outline #2A0C1A, wound accent #7A3A1A/#C88050 (keratin: head, claws, blades, bead), bone #E6DCC4, ground ichor #6A1838"
    }
+  },
+  {
+   "id": "pearl_common",
+   "kind": "pickup",
+   "cell": [
+    16,
+    20
+   ],
+   "pivot": [
+    8,
+    16
+   ],
+   "directions": [
+    "s"
+   ],
+   "mirror": false,
+   "footprint": null,
+   "collision_radius": null,
+   "blocks_pathing": false,
+   "pickable": false,
+   "collect_range": 0.75,
+   "auto_bank": true,
+   "visual_width_tiles": 0.35,
+   "size_source": "phase3_balance_draft.md \u00a70 (PROVISIONAL): no body, ~0.35 tile across, collect range 0.75, auto-banks; D84 Q3: not a click target",
+   "anims": {
+    "idle": {
+     "file": "tiles/pearl/pearl_common_idle.png",
+     "frames": 2,
+     "fps": 2,
+     "loop": true,
+     "notes": "f1 = facet flash (diagonal glint)"
+    }
+   },
+   "fog_ghost": {
+    "enabled": true,
+    "frame": "idle f0",
+    "rule": "frozen last-seen sprite graded like explored terrain (engine tint, art_v5 \u00a79); D84 Q4"
+   },
+   "notes": "faceted precursor shard (#F4D8FF lit facet, #B4BAD4 / #8A90B0 shade faces, indigo #141A2E edge like the Ledger plinth shard) standing in a wine cyst jacket (#6A1838 / #B03A5C, keratin flecks, #2A0C1A edge). Never a round bead, never lamp-gold. Pivot = foot centre on the cyst (ground contact).",
+   "phase": 3,
+   "phase_slice": "3B-1",
+   "status": "phase3b-1 (live, D86)"
+  },
+  {
+   "id": "pearl_mother",
+   "kind": "pickup",
+   "cell": [
+    24,
+    28
+   ],
+   "pivot": [
+    12,
+    24
+   ],
+   "directions": [
+    "s"
+   ],
+   "mirror": false,
+   "footprint": null,
+   "collision_radius": null,
+   "blocks_pathing": false,
+   "pickable": true,
+   "pickup_range": 0.75,
+   "click_radius": 0.6,
+   "pick_pad_px": [
+    28,
+    28
+   ],
+   "visual_width_tiles": 0.53,
+   "pickup": "explicit (right-click / order); walking over never picks it up",
+   "size_source": "phase3_balance_draft.md \u00a70 (PROVISIONAL): ~0.53 tile across, pickup range 0.75, click radius 0.6, non-blocking",
+   "anims": {
+    "idle": {
+     "file": "tiles/pearl/pearl_mother_idle.png",
+     "frames": 2,
+     "fps": 2,
+     "loop": true,
+     "notes": "f1 = facet flash"
+    }
+   },
+   "fog_ghost": {
+    "enabled": true,
+    "frame": "idle f0",
+    "rule": "dropped Mother-pearl ghosts like a static (engine tint); D84 Q4"
+   },
+   "carry": "carriers show pearl_carry_glyph over their existing idle / move sheets (D84 Q2: overlay, no new carrier sheets)",
+   "notes": "same shard language at 24x28: lilac #B89CFF lit facets with a 1 px #F4D8FF core line, #8A90B0 / #4A4E6A shade, larger cyst. Splits from the common at 1x by size + the lilac face. Pivot = foot centre.",
+   "phase": 3,
+   "phase_slice": "3B-1",
+   "status": "phase3b-1 (live, D86)"
+  },
+  {
+   "id": "pearl_carry_glyph",
+   "kind": "overlay",
+   "cell": [
+    6,
+    10
+   ],
+   "pivot": null,
+   "directions": [
+    "s"
+   ],
+   "mirror": false,
+   "anims": {
+    "idle": {
+     "file": "units/overlays/pearl_carry_glyph.png",
+     "frames": 2,
+     "fps": 2,
+     "loop": true,
+     "notes": "f1 = facet flash, in step with the pickup"
+    }
+   },
+   "attach": {
+    "carriers": [
+     "rigger",
+     "gaff",
+     "carbine"
+    ],
+    "anims": [
+     "idle",
+     "move"
+    ],
+    "rule": "while carrying a Mother-pearl, draw the glyph at offsets[unit][anim][facing][frame] = top-left [x, y] in the carrier's cell coords; layer 'behind' = draw before the unit sprite, 'front' = after. Mirrored facings (sw / w / nw) are precomputed (x' = cell_w - x - 6); the glyph itself is always drawn unflipped (lit face stays on the left, S/E-lit rule). Rigger uses idle / move while carrying a pearl (a Rigger with resource cargo cannot pick one up). Speed -30% and weapon-off are gameplay; no new carrier frames (D84 Q2).",
+    "layer": {
+     "s": "behind",
+     "se": "behind",
+     "e": "behind",
+     "ne": "front",
+     "n": "front",
+     "sw": "behind",
+     "w": "behind",
+     "nw": "front"
+    },
+    "offsets": {
+     "rigger": {
+      "idle": {
+       "s": [
+        [
+         11,
+         5
+        ],
+        [
+         11,
+         6
+        ]
+       ],
+       "se": [
+        [
+         9,
+         7
+        ],
+        [
+         9,
+         8
+        ]
+       ],
+       "e": [
+        [
+         5,
+         10
+        ],
+        [
+         5,
+         11
+        ]
+       ],
+       "ne": [
+        [
+         7,
+         12
+        ],
+        [
+         7,
+         13
+        ]
+       ],
+       "n": [
+        [
+         9,
+         12
+        ],
+        [
+         9,
+         13
+        ]
+       ],
+       "sw": [
+        [
+         9,
+         7
+        ],
+        [
+         9,
+         8
+        ]
+       ],
+       "w": [
+        [
+         13,
+         10
+        ],
+        [
+         13,
+         11
+        ]
+       ],
+       "nw": [
+        [
+         11,
+         12
+        ],
+        [
+         11,
+         13
+        ]
+       ]
+      },
+      "move": {
+       "s": [
+        [
+         11,
+         5
+        ],
+        [
+         11,
+         6
+        ],
+        [
+         11,
+         5
+        ],
+        [
+         11,
+         6
+        ]
+       ],
+       "se": [
+        [
+         9,
+         7
+        ],
+        [
+         9,
+         8
+        ],
+        [
+         9,
+         7
+        ],
+        [
+         9,
+         8
+        ]
+       ],
+       "e": [
+        [
+         5,
+         10
+        ],
+        [
+         5,
+         11
+        ],
+        [
+         5,
+         10
+        ],
+        [
+         5,
+         11
+        ]
+       ],
+       "ne": [
+        [
+         7,
+         12
+        ],
+        [
+         7,
+         13
+        ],
+        [
+         7,
+         12
+        ],
+        [
+         7,
+         13
+        ]
+       ],
+       "n": [
+        [
+         9,
+         12
+        ],
+        [
+         9,
+         13
+        ],
+        [
+         9,
+         12
+        ],
+        [
+         9,
+         13
+        ]
+       ],
+       "sw": [
+        [
+         9,
+         7
+        ],
+        [
+         9,
+         8
+        ],
+        [
+         9,
+         7
+        ],
+        [
+         9,
+         8
+        ]
+       ],
+       "w": [
+        [
+         13,
+         10
+        ],
+        [
+         13,
+         11
+        ],
+        [
+         13,
+         10
+        ],
+        [
+         13,
+         11
+        ]
+       ],
+       "nw": [
+        [
+         11,
+         12
+        ],
+        [
+         11,
+         13
+        ],
+        [
+         11,
+         12
+        ],
+        [
+         11,
+         13
+        ]
+       ]
+      }
+     },
+     "gaff": {
+      "idle": {
+       "s": [
+        [
+         11,
+         8
+        ],
+        [
+         11,
+         9
+        ]
+       ],
+       "se": [
+        [
+         9,
+         10
+        ],
+        [
+         9,
+         11
+        ]
+       ],
+       "e": [
+        [
+         7,
+         13
+        ],
+        [
+         7,
+         14
+        ]
+       ],
+       "ne": [
+        [
+         9,
+         17
+        ],
+        [
+         9,
+         18
+        ]
+       ],
+       "n": [
+        [
+         14,
+         15
+        ],
+        [
+         14,
+         16
+        ]
+       ],
+       "sw": [
+        [
+         17,
+         10
+        ],
+        [
+         17,
+         11
+        ]
+       ],
+       "w": [
+        [
+         19,
+         13
+        ],
+        [
+         19,
+         14
+        ]
+       ],
+       "nw": [
+        [
+         17,
+         17
+        ],
+        [
+         17,
+         18
+        ]
+       ]
+      },
+      "move": {
+       "s": [
+        [
+         11,
+         8
+        ],
+        [
+         11,
+         9
+        ],
+        [
+         11,
+         8
+        ],
+        [
+         11,
+         8
+        ],
+        [
+         11,
+         9
+        ],
+        [
+         11,
+         8
+        ]
+       ],
+       "se": [
+        [
+         9,
+         10
+        ],
+        [
+         9,
+         11
+        ],
+        [
+         9,
+         10
+        ],
+        [
+         9,
+         10
+        ],
+        [
+         9,
+         11
+        ],
+        [
+         9,
+         10
+        ]
+       ],
+       "e": [
+        [
+         7,
+         13
+        ],
+        [
+         7,
+         14
+        ],
+        [
+         7,
+         13
+        ],
+        [
+         7,
+         13
+        ],
+        [
+         7,
+         14
+        ],
+        [
+         7,
+         13
+        ]
+       ],
+       "ne": [
+        [
+         9,
+         17
+        ],
+        [
+         9,
+         18
+        ],
+        [
+         9,
+         17
+        ],
+        [
+         9,
+         17
+        ],
+        [
+         9,
+         18
+        ],
+        [
+         9,
+         17
+        ]
+       ],
+       "n": [
+        [
+         14,
+         15
+        ],
+        [
+         14,
+         16
+        ],
+        [
+         14,
+         15
+        ],
+        [
+         14,
+         15
+        ],
+        [
+         14,
+         16
+        ],
+        [
+         14,
+         15
+        ]
+       ],
+       "sw": [
+        [
+         17,
+         10
+        ],
+        [
+         17,
+         11
+        ],
+        [
+         17,
+         10
+        ],
+        [
+         17,
+         10
+        ],
+        [
+         17,
+         11
+        ],
+        [
+         17,
+         10
+        ]
+       ],
+       "w": [
+        [
+         19,
+         13
+        ],
+        [
+         19,
+         14
+        ],
+        [
+         19,
+         13
+        ],
+        [
+         19,
+         13
+        ],
+        [
+         19,
+         14
+        ],
+        [
+         19,
+         13
+        ]
+       ],
+       "nw": [
+        [
+         17,
+         17
+        ],
+        [
+         17,
+         18
+        ],
+        [
+         17,
+         17
+        ],
+        [
+         17,
+         17
+        ],
+        [
+         17,
+         18
+        ],
+        [
+         17,
+         17
+        ]
+       ]
+      }
+     },
+     "carbine": {
+      "idle": {
+       "s": [
+        [
+         14,
+         8
+        ],
+        [
+         14,
+         9
+        ]
+       ],
+       "se": [
+        [
+         8,
+         10
+        ],
+        [
+         8,
+         11
+        ]
+       ],
+       "e": [
+        [
+         5,
+         13
+        ],
+        [
+         5,
+         14
+        ]
+       ],
+       "ne": [
+        [
+         11,
+         15
+        ],
+        [
+         11,
+         16
+        ]
+       ],
+       "n": [
+        [
+         13,
+         15
+        ],
+        [
+         13,
+         16
+        ]
+       ],
+       "sw": [
+        [
+         18,
+         10
+        ],
+        [
+         18,
+         11
+        ]
+       ],
+       "w": [
+        [
+         21,
+         13
+        ],
+        [
+         21,
+         14
+        ]
+       ],
+       "nw": [
+        [
+         15,
+         15
+        ],
+        [
+         15,
+         16
+        ]
+       ]
+      },
+      "move": {
+       "s": [
+        [
+         14,
+         8
+        ],
+        [
+         14,
+         9
+        ],
+        [
+         14,
+         8
+        ],
+        [
+         14,
+         8
+        ],
+        [
+         14,
+         9
+        ],
+        [
+         14,
+         8
+        ]
+       ],
+       "se": [
+        [
+         8,
+         10
+        ],
+        [
+         8,
+         11
+        ],
+        [
+         8,
+         10
+        ],
+        [
+         8,
+         10
+        ],
+        [
+         8,
+         11
+        ],
+        [
+         8,
+         10
+        ]
+       ],
+       "e": [
+        [
+         5,
+         13
+        ],
+        [
+         5,
+         14
+        ],
+        [
+         5,
+         13
+        ],
+        [
+         5,
+         13
+        ],
+        [
+         5,
+         14
+        ],
+        [
+         5,
+         13
+        ]
+       ],
+       "ne": [
+        [
+         11,
+         15
+        ],
+        [
+         11,
+         16
+        ],
+        [
+         11,
+         15
+        ],
+        [
+         11,
+         15
+        ],
+        [
+         11,
+         16
+        ],
+        [
+         11,
+         15
+        ]
+       ],
+       "n": [
+        [
+         13,
+         15
+        ],
+        [
+         13,
+         16
+        ],
+        [
+         13,
+         15
+        ],
+        [
+         13,
+         15
+        ],
+        [
+         13,
+         16
+        ],
+        [
+         13,
+         15
+        ]
+       ],
+       "sw": [
+        [
+         18,
+         10
+        ],
+        [
+         18,
+         11
+        ],
+        [
+         18,
+         10
+        ],
+        [
+         18,
+         10
+        ],
+        [
+         18,
+         11
+        ],
+        [
+         18,
+         10
+        ]
+       ],
+       "w": [
+        [
+         21,
+         13
+        ],
+        [
+         21,
+         14
+        ],
+        [
+         21,
+         13
+        ],
+        [
+         21,
+         13
+        ],
+        [
+         21,
+         14
+        ],
+        [
+         21,
+         13
+        ]
+       ],
+       "nw": [
+        [
+         15,
+         15
+        ],
+        [
+         15,
+         16
+        ],
+        [
+         15,
+         15
+        ],
+        [
+         15,
+         15
+        ],
+        [
+         15,
+         16
+        ],
+        [
+         15,
+         15
+        ]
+       ]
+      }
+     }
+    }
+   },
+   "notes": "6x10 Mother-pearl back glyph: lilac shard with a #F4D8FF core and a brass strap. Separate asset; the Rigger, Gaff and Carbine sheets are untouched.",
+   "phase": 3,
+   "phase_slice": "3B-1",
+   "status": "phase3b-1 (live, D86)"
+  },
+  {
+   "id": "granuloma_r1",
+   "kind": "camp",
+   "cell": [
+    96,
+    104
+   ],
+   "pivot": [
+    48,
+    72
+   ],
+   "directions": [
+    "s"
+   ],
+   "mirror": false,
+   "footprint": [
+    2,
+    2
+   ],
+   "collision_radius": 1.0,
+   "blocks_pathing": true,
+   "pickable": true,
+   "size_source": "phase3_balance_draft.md \u00a70 (PROVISIONAL): R1 2x2 r1.0; R2 / R3 3x3 r1.5 (R3 same footprint, taller cell: the tier reads by art)",
+   "ring": 1,
+   "holds": "sealed common Pearl (dull wine facet, no flash)",
+   "anims": {
+    "idle": {
+     "file": "buildings/granuloma/granuloma_r1_idle.png",
+     "frames": 2,
+     "fps": 2,
+     "loop": true,
+     "notes": "slow throb (wall swell ~3.5%)"
+    },
+    "hurt": {
+     "file": "buildings/granuloma/granuloma_r1_hurt.png",
+     "frames": 2,
+     "fps": 12,
+     "loop": false,
+     "notes": "f0 rose / bone flash, f1 the throb frame; return to idle after"
+    },
+    "crack": {
+     "file": "buildings/granuloma/granuloma_r1_crack.png",
+     "frames": 6,
+     "fps": 8,
+     "loop": false,
+     "notes": "destroyed = a crack, not an explosion: f0-f1 cracks split the walls, f2-f3 walls and plates fall outward (spall chips), f4 low broken ring with the shard exposed, f5 remains (broken ring + plinth, shard removed). On f5 the engine spawns the pickup(s) at pearl_socket_px; hold f5 as the remains."
+    }
+   },
+   "pearl_socket_px": [
+    48,
+    68
+   ],
+   "fog_ghost": {
+    "intact": "idle f0",
+    "cracked": "crack f5",
+    "rule": "frozen last-seen sprite graded like explored terrain (art_v5 \u00a79)"
+   },
+   "remains": {
+    "frame": "crack f5",
+    "pickable": false,
+    "blocks_pathing": false,
+    "note": "D86: the cracked Granuloma remains do NOT block pathing and are not a click target; the freed pickup spawns at pearl_socket_px"
+   },
+   "pick": "binary alpha; idle / hurt / crack f0-f1 are one 8-connected blob (creep ring attached, no apron cell); spall chips only on crack f2+ (not pickable once cracked)",
+   "build": {
+    "ghost": "not player-built; a map / editor tool may tint idle f0 green / red (scar-knot silhouette reads in the wash)"
+   },
+   "palette_family": "Granuloma scar-plum (camp, not an enemy_v2 unit family): body #2A0C1A / #6A1838 / #6A2A48, calcified plates bone / keratin #7A3A1A / #C88050 / #E6DCC4, creep #6A2A48, pearl pair #F4D8FF / #B89CFF; rose #B03A5C / #E0607A / #FFA0B0 only in the hurt flash and crack lips",
+   "lore": "A knot of living scar, not a nest; it never spawns waves (D12).",
+   "phase": 3,
+   "phase_slice": "3B-1",
+   "status": "phase3b-1 (live, D86)"
+  },
+  {
+   "id": "granuloma_r2",
+   "kind": "camp",
+   "cell": [
+    160,
+    168
+   ],
+   "pivot": [
+    80,
+    120
+   ],
+   "directions": [
+    "s"
+   ],
+   "mirror": false,
+   "footprint": [
+    3,
+    3
+   ],
+   "collision_radius": 1.5,
+   "blocks_pathing": true,
+   "pickable": true,
+   "size_source": "phase3_balance_draft.md \u00a70 (PROVISIONAL): R1 2x2 r1.0; R2 / R3 3x3 r1.5 (R3 same footprint, taller cell: the tier reads by art)",
+   "ring": 2,
+   "holds": "common Pearl (facet seen through a cracked window + the tip)",
+   "anims": {
+    "idle": {
+     "file": "buildings/granuloma/granuloma_r2_idle.png",
+     "frames": 2,
+     "fps": 2,
+     "loop": true,
+     "notes": "slow throb (wall swell ~3.5%); f1 facet glint"
+    },
+    "hurt": {
+     "file": "buildings/granuloma/granuloma_r2_hurt.png",
+     "frames": 2,
+     "fps": 12,
+     "loop": false,
+     "notes": "f0 rose / bone flash, f1 the throb frame; return to idle after"
+    },
+    "crack": {
+     "file": "buildings/granuloma/granuloma_r2_crack.png",
+     "frames": 6,
+     "fps": 8,
+     "loop": false,
+     "notes": "destroyed = a crack, not an explosion: f0-f1 cracks split the walls, f2-f3 walls and plates fall outward (spall chips), f4 low broken ring with the shard exposed, f5 remains (broken ring + plinth, shard removed). On f5 the engine spawns the pickup(s) at pearl_socket_px; hold f5 as the remains."
+    }
+   },
+   "pearl_socket_px": [
+    80,
+    114
+   ],
+   "fog_ghost": {
+    "intact": "idle f0",
+    "cracked": "crack f5",
+    "rule": "frozen last-seen sprite graded like explored terrain (art_v5 \u00a79)"
+   },
+   "remains": {
+    "frame": "crack f5",
+    "pickable": false,
+    "blocks_pathing": false,
+    "note": "D86: the cracked Granuloma remains do NOT block pathing and are not a click target; the freed pickup spawns at pearl_socket_px"
+   },
+   "pick": "binary alpha; idle / hurt / crack f0-f1 are one 8-connected blob (creep ring attached, no apron cell); spall chips only on crack f2+ (not pickable once cracked)",
+   "build": {
+    "ghost": "not player-built; a map / editor tool may tint idle f0 green / red (scar-knot silhouette reads in the wash)"
+   },
+   "palette_family": "Granuloma scar-plum (camp, not an enemy_v2 unit family): body #2A0C1A / #6A1838 / #6A2A48, calcified plates bone / keratin #7A3A1A / #C88050 / #E6DCC4, creep #6A2A48, pearl pair #F4D8FF / #B89CFF; rose #B03A5C / #E0607A / #FFA0B0 only in the hurt flash and crack lips",
+   "lore": "A knot of living scar, not a nest; it never spawns waves (D12).",
+   "phase": 3,
+   "phase_slice": "3B-1",
+   "status": "phase3b-1 (live, D86)"
+  },
+  {
+   "id": "granuloma_r3",
+   "kind": "camp",
+   "cell": [
+    160,
+    184
+   ],
+   "pivot": [
+    80,
+    136
+   ],
+   "directions": [
+    "s"
+   ],
+   "mirror": false,
+   "footprint": [
+    3,
+    3
+   ],
+   "collision_radius": 1.5,
+   "blocks_pathing": true,
+   "pickable": true,
+   "size_source": "phase3_balance_draft.md \u00a70 (PROVISIONAL): R1 2x2 r1.0; R2 / R3 3x3 r1.5 (R3 same footprint, taller cell: the tier reads by art)",
+   "ring": 3,
+   "holds": "Mother-pearl (large lilac facet) + two small common facets in the wall",
+   "anims": {
+    "idle": {
+     "file": "buildings/granuloma/granuloma_r3_idle.png",
+     "frames": 2,
+     "fps": 2,
+     "loop": true,
+     "notes": "slow throb (wall swell ~3.5%); f1 facet glint; NO regen pulse yet (Q5 pending with Ryan)"
+    },
+    "hurt": {
+     "file": "buildings/granuloma/granuloma_r3_hurt.png",
+     "frames": 2,
+     "fps": 12,
+     "loop": false,
+     "notes": "f0 rose / bone flash, f1 the throb frame; return to idle after"
+    },
+    "crack": {
+     "file": "buildings/granuloma/granuloma_r3_crack.png",
+     "frames": 6,
+     "fps": 8,
+     "loop": false,
+     "notes": "destroyed = a crack, not an explosion: f0-f1 cracks split the walls, f2-f3 walls and plates fall outward (spall chips), f4 low broken ring with the shard exposed, f5 remains (broken ring + plinth, shard removed). On f5 the engine spawns the pickup(s) at pearl_socket_px; hold f5 as the remains."
+    }
+   },
+   "pearl_socket_px": [
+    80,
+    111
+   ],
+   "fog_ghost": {
+    "intact": "idle f0",
+    "cracked": "crack f5",
+    "rule": "frozen last-seen sprite graded like explored terrain (art_v5 \u00a79)"
+   },
+   "remains": {
+    "frame": "crack f5",
+    "pickable": false,
+    "blocks_pathing": false,
+    "note": "D86: the cracked Granuloma remains do NOT block pathing and are not a click target; the freed pickup spawns at pearl_socket_px"
+   },
+   "pick": "binary alpha; idle / hurt / crack f0-f1 are one 8-connected blob (creep ring attached, no apron cell); spall chips only on crack f2+ (not pickable once cracked)",
+   "build": {
+    "ghost": "not player-built; a map / editor tool may tint idle f0 green / red (scar-knot silhouette reads in the wash)"
+   },
+   "palette_family": "Granuloma scar-plum (camp, not an enemy_v2 unit family): body #2A0C1A / #6A1838 / #6A2A48, calcified plates bone / keratin #7A3A1A / #C88050 / #E6DCC4, creep #6A2A48, pearl pair #F4D8FF / #B89CFF; rose #B03A5C / #E0607A / #FFA0B0 only in the hurt flash and crack lips",
+   "lore": "A knot of living scar, not a nest; it never spawns waves (D12).",
+   "phase": 3,
+   "phase_slice": "3B-1",
+   "status": "phase3b-1 (live, D86)"
+  },
+  {
+   "id": "ashlar",
+   "kind": "barrier",
+   "cell": [
+    64,
+    48
+   ],
+   "pivot": [
+    32,
+    32
+   ],
+   "footprint": [
+    1,
+    1
+   ],
+   "collision_radius": 0.5,
+   "height_px": 20,
+   "blocks_pathing": true,
+   "pickable": true,
+   "size_source": "balance_v2 \u00a72 / phase3_balance_draft.md \u00a70 (PROVISIONAL): 1-tile segment r 0.5",
+   "autotile": {
+    "file": "buildings/ashlar/ashlar_autotile.png",
+    "frames": 16,
+    "index": "column = neighbour mask; bit 1 = NE (v-1), 2 = SE (u+1), 4 = SW (v+1), 8 = NW (u-1); a neighbour counts if it is Ashlar or a Gate on Ashlar (same index as Wattle)"
+   },
+   "damaged": {
+    "file": "buildings/ashlar/ashlar_damaged.png",
+    "frames": 16,
+    "rule": "same mask index; use at <= 50% HP (Wattle rule)"
+   },
+   "anims": {
+    "death": {
+     "file": "buildings/ashlar/ashlar_death.png",
+     "frames": 3,
+     "fps": 8,
+     "loop": false
+    }
+   },
+   "reface": "engine swap Wattle -> Ashlar autotile at the same mask (D84 Q6); no in-progress sheet",
+   "build": {
+    "ghost": "tint the matching autotile frame ~50% green / red (+ the existing 1x1 footprint diamond); hover outline = single outer contour",
+    "construction": "none (Wattle family has no construction set)"
+   },
+   "lore": "A Hardpan core under Charter plate; solvent still eats the jacket.",
+   "notes": "plated barrier 20 px tall (D86: lowered from the 24 px candidate so infantry heads clear it from behind; Wattle 16): dark-slate Charter plate jacket (steelD faces) with steel coping, the pale Hardpan core showing on top and wherever a plate is stripped (damaged), a footing course, a 1.5 px proud centre pier with a brass boss, one small cyan id tab per segment. Gate x Ashlar jambs are not in this slice.",
+   "phase": 3,
+   "phase_slice": "3B-1",
+   "status": "phase3b-1 (live, D86)"
+  },
+  {
+   "id": "gate_ashlar_u",
+   "kind": "barrier",
+   "cell": [
+    64,
+    48
+   ],
+   "pivot": [
+    32,
+    32
+   ],
+   "footprint": [
+    1,
+    1
+   ],
+   "collision_radius": 0.5,
+   "orientation": "run along NW<->SE (grid u)",
+   "states": {
+    "file": "buildings/gate/gate_ashlar_u_states.png",
+    "frames": 3,
+    "order": [
+     "closed",
+     "open",
+     "locked"
+    ]
+   },
+   "anims": {
+    "toggle": {
+     "file": "buildings/gate/gate_ashlar_u_toggle.png",
+     "frames": 4,
+     "fps": 12,
+     "loop": false,
+     "notes": "closed->open; play reversed to close"
+    }
+   },
+   "joins": "straight Ashlar runs only (D37: no corners / T-junctions at a Gate): use instead of gate_u / gate_v when the Gate sits in an Ashlar run; the Ashlar autotile neighbour mask counts the Gate (bit toward the Gate set), so the 20 px arm butts into the plate pillar. Reface keeps the frame and swaps the jacket (art_v5 section 5.2).",
+   "pick": "binary alpha, one 8-connected blob per frame (pillars joined by the lintel)",
+   "notes": "plate-pillar jambs: dark-slate Charter plate jacket with steel coping, pale Hardpan core cap, footing and brass boss (the Ashlar pier language) 3 px above the 20 px wall; steel lintel with the cyan seam; cyan base band = Gate id; padlock pip when locked; leaves and open gap (>= 8 px) as the Phase 2 Gate.",
+   "phase": 3,
+   "phase_slice": "3B-1",
+   "status": "phase3b-1 (live, D86)"
+  },
+  {
+   "id": "gate_ashlar_v",
+   "kind": "barrier",
+   "cell": [
+    64,
+    48
+   ],
+   "pivot": [
+    32,
+    32
+   ],
+   "footprint": [
+    1,
+    1
+   ],
+   "collision_radius": 0.5,
+   "orientation": "run along NE<->SW (grid v)",
+   "states": {
+    "file": "buildings/gate/gate_ashlar_v_states.png",
+    "frames": 3,
+    "order": [
+     "closed",
+     "open",
+     "locked"
+    ]
+   },
+   "anims": {
+    "toggle": {
+     "file": "buildings/gate/gate_ashlar_v_toggle.png",
+     "frames": 4,
+     "fps": 12,
+     "loop": false,
+     "notes": "closed->open; play reversed to close"
+    }
+   },
+   "joins": "straight Ashlar runs only (D37: no corners / T-junctions at a Gate): use instead of gate_u / gate_v when the Gate sits in an Ashlar run; the Ashlar autotile neighbour mask counts the Gate (bit toward the Gate set), so the 20 px arm butts into the plate pillar. Reface keeps the frame and swaps the jacket (art_v5 section 5.2).",
+   "pick": "binary alpha, one 8-connected blob per frame (pillars joined by the lintel)",
+   "notes": "plate-pillar jambs: dark-slate Charter plate jacket with steel coping, pale Hardpan core cap, footing and brass boss (the Ashlar pier language) 3 px above the 20 px wall; steel lintel with the cyan seam; cyan base band = Gate id; padlock pip when locked; leaves and open gap (>= 8 px) as the Phase 2 Gate.",
+   "phase": 3,
+   "phase_slice": "3B-1",
+   "status": "phase3b-1 (live, D86)"
+  },
+  {
+   "id": "pearl_drop_highlight",
+   "kind": "decal",
+   "cell": [
+    56,
+    28
+   ],
+   "pivot": [
+    28,
+    14
+   ],
+   "footprint": null,
+   "blocks_pathing": false,
+   "pickable": false,
+   "anims": {
+    "idle": {
+     "file": "tiles/pearl/pearl_drop_highlight.png",
+     "frames": 2,
+     "fps": 2,
+     "loop": true,
+     "notes": "f1 shifts the dash phase"
+    }
+   },
+   "use": "draw UNDER a dropped Mother-pearl (pivot on the pearl's pivot / ground point) while it lies on the ground; remove when carried or after the ~90 s return",
+   "notes": "dashed #B89CFF ground ellipse (the 0.6 click radius: 27 x 13.6 px half-axes) with four #F4D8FF ticks; binary alpha, ground decal, never a click target, no fog ghost",
+   "phase": 3,
+   "phase_slice": "3B-1",
+   "status": "phase3b-1 (live, D86)"
+  },
+  {
+   "id": "ui_phase3b",
+   "kind": "ui",
+   "phase": 3,
+   "addendum": "phase3b-1",
+   "notes": "Phase 3B slice 1 UI parts; same rules as 'ui' (virtual px, integer scale). No new colours.",
+   "parts": {
+    "command_icons_p3b": {
+     "file": "ui/icons/command_icons_phase3b.png",
+     "cell": [
+      24,
+      24
+     ],
+     "order": [
+      "ashlar",
+      "reface",
+      "drop"
+     ],
+     "cards": {
+      "build_card_phase3b": [
+       "ashlar"
+      ],
+      "wattle": [
+       "gate",
+       "reface",
+       "salvage"
+      ],
+      "ashlar": [
+       "gate",
+       "salvage"
+      ],
+      "carrier_with_mother_pearl": [
+       "drop"
+      ]
+     },
+     "notes": "Ashlar build icon; Reface (Wattle stub -> arrow -> Ashlar block) on the Wattle card; Drop (key D, unit command while a Mother-pearl is carried). The 'cards' lists are advisory (UI/UX owns the layout). Granuloma and the Common Pearl are not player-commandable, so by convention they get no command icons."
+    },
+    "resource_icons_p3b": {
+     "file": "ui/icons/resource_icons_phase3b.png",
+     "cell": [
+      12,
+      12
+     ],
+     "order": [
+      "pearl",
+      "mother_pearl"
+     ],
+     "notes": "HUD Pearl / Mother-pearl counters; lilac #B89CFF outline on the mother counter (plan section 14.1). Slot order is the UI/UX call; the Pearl slot stays hidden until 3B (D47)."
+    },
+    "minimap_granuloma_r1_2x2": {
+     "file": "ui/minimap/minimap_granuloma_r1_2x2.png",
+     "cell": [
+      2,
+      2
+     ],
+     "notes": "hostile camp chip scaled by tier: enemy red #FF3A3A body, dull wine centre"
+    },
+    "minimap_granuloma_r2_3x3": {
+     "file": "ui/minimap/minimap_granuloma_r2_3x3.png",
+     "cell": [
+      3,
+      3
+     ],
+     "notes": "red body, #F4D8FF common-pearl centre"
+    },
+    "minimap_granuloma_r3_4x4": {
+     "file": "ui/minimap/minimap_granuloma_r3_4x4.png",
+     "cell": [
+      4,
+      4
+     ],
+     "notes": "red body, 2x2 #B89CFF Mother-pearl centre (R2 / R3 are both 3x3 in gameplay: the chip scales by TIER, per the plan)"
+    },
+    "minimap_pearl_common_1x1": {
+     "file": "ui/minimap/minimap_pearl_common_1x1.png",
+     "cell": [
+      1,
+      1
+     ],
+     "notes": "dropped / visible common pearl tick (#F4D8FF)"
+    },
+    "minimap_pearl_mother_2x2": {
+     "file": "ui/minimap/minimap_pearl_mother_2x2.png",
+     "cell": [
+      2,
+      2
+     ],
+     "notes": "dropped Mother-pearl (#B89CFF + #F4D8FF pixel)"
+    },
+    "minimap_carrier_ring_3x3": {
+     "file": "ui/minimap/minimap_carrier_ring_3x3.png",
+     "cell": [
+      3,
+      3
+     ],
+     "notes": "lilac #B89CFF ring around the carrier's 1 px unit dot; the centre is transparent so the engine's own cyan dot shows through"
+    },
+    "minimap_ashlar_1x1": {
+     "file": "ui/minimap/minimap_ashlar_1x1.png",
+     "cell": [
+      1,
+      1
+     ],
+     "notes": "one wall-segment tick, steel #3E5C8A (the Gate chip body colour); Gates keep gate_chips"
+    }
+   }
   }
  ],
- "facing_mode": "5mirror"
+ "facing_mode": "5mirror",
+ "based_on": "phase3b-1 (archived at archive/manifest_phase3b_1.json); base art from phase3a-3 (full kit: Phase 1 + Phase 2 + Phase 3a vent/Derrick/Hardpan/Cairn; D68 docs: D49/D51 sizes and stocks; Ledger addendum; Fray addendum; D76 enemy palette v2)",
+ "addendum_phase3b_slice1": {
+  "status": "LIVE (D86, Ryan approved Dec 5 2026 9:16 PM PT)",
+  "slice": "3B-1",
+  "added_ids": [
+   "pearl_common",
+   "pearl_mother",
+   "pearl_carry_glyph",
+   "granuloma_r1",
+   "granuloma_r2",
+   "granuloma_r3",
+   "ashlar",
+   "gate_ashlar_u",
+   "gate_ashlar_v",
+   "pearl_drop_highlight",
+   "ui_phase3b"
+  ],
+  "archived_base": "archive/manifest_phase3a_3.json"
+ },
+ "addendum_phase3b_2": {
+  "status": "LIVE (UI/UX Ashlar Gate band review, provisional, Dec 5 2026 PT)",
+  "slice": "3B-1 revision",
+  "band_rest": "#08506A (tc-shadow, V\u224842%; only palette teal in the 40-50% value window; dimmer than the Phase 2 Gate band)",
+  "band_lock_tint": "none (lock reads from the existing brass padlock pip / bar)",
+  "pillars": "untrimmed: 1x check, neighbouring Ashlar caps stay visible; join is the designed arm-to-pillar seam",
+  "archived_gates": "archive/candidates/gate_ashlar_phase3b_1/",
+  "archived_previous_manifest": "archive/manifest_phase3b_1.json"
+ }
 }
