@@ -131,6 +131,7 @@ export function findPath(
   gy: number,
   radius = 0.3,
   exact?: Vec,
+  costs?: Float64Array,
 ): Vec[] {
   if (!inBounds(sx, sy, w, h) || !inBounds(gx, gy, w, h)) return exact ? [exact] : [];
   if (sx === gx && sy === gy) {
@@ -165,7 +166,8 @@ export function findPath(
       }
       const ni = idx(nx, ny, w);
       if (closed[ni]) continue;
-      const ng = gScore[cur] + cost;
+      const tileCost = costs && Number.isFinite(costs[ni]) && costs[ni] > 0 ? costs[ni] : 1;
+      const ng = gScore[cur] + cost * tileCost;
       if (ng < gScore[ni]) {
         gScore[ni] = ng;
         came[ni] = cur;

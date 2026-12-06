@@ -1,7 +1,9 @@
-// Click and drag selection. An empty click or an empty box keeps what is already selected.
+// Click and drag selection. An empty click or an empty box clears the selection.
+// Esc never uses this. It only cancels a targeting mode or the last queued item.
 
-/** Returns the same selection when nothing was hit. Returns null when the caller should apply a normal pick. */
-export function keptIfEmpty(selected: readonly number[], hits: readonly number[]): number[] | null {
+/** Returns an empty selection when nothing was hit. Returns null when the caller should apply a normal pick. */
+export function clearedIfEmpty(selected: readonly number[], hits: readonly number[]): number[] | null {
   if (hits.length > 0) return null;
-  return selected.slice();
+  void selected;
+  return [];
 }

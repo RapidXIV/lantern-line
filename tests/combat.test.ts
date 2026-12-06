@@ -38,18 +38,22 @@ describe('combat math', () => {
 describe('production refund', () => {
   it('refunds the full cost of a queued unit', () => {
     const world = new World(loadGameData(), { seed: 1, enableSpawner: false });
-    expect(world.sinter).toBe(200);
-    world.issueTrain('carbine', 1);
-    expect(world.previewSinter()).toBe(150);
+    world.sinter = 400;
+    const yard = world.placeBuilding('yard', 64, 60, true);
+    const range = world.placeBuilding('range', 20, 74, true);
+    expect(yard && range).toBeTruthy();
+    const before = world.sinter;
+    world.issueTrain('carbine', 1, range!.id);
+    expect(world.previewSinter()).toBe(before - 50);
     world.tick();
-    expect(world.sinter).toBe(150);
-    expect(world.production).toHaveLength(1);
-    expect(world.production[0].remaining).toBe(403);
-    world.issueCancel();
-    expect(world.previewSinter()).toBe(200);
-    world.tick();
-    expect(world.sinter).toBe(200);
+    expect(world.sinter).toBe(before - 50);
+    expect(range!.queue).toHaveLength(1);
     expect(world.production).toHaveLength(0);
+    world.issueCancel(0, range!.id);
+    expect(world.previewSinter()).toBe(before);
+    world.tick();
+    expect(world.sinter).toBe(before);
+    expect(range!.queue).toHaveLength(0);
   });
 
   it('refunds a half-built item in full', () => {

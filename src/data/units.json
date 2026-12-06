@@ -17,7 +17,9 @@
     "autoAcquire": false,
     "attacks": true,
     "mark": "R",
-    "sprite": "rigger"
+    "sprite": "rigger",
+    "windup": 4,
+    "backswing": 4
   },
   "carbine": {
     "name": "Carbine",
@@ -37,7 +39,9 @@
     "autoAcquire": true,
     "attacks": true,
     "mark": "C",
-    "sprite": "carbine"
+    "sprite": "carbine",
+    "windup": 2,
+    "backswing": 2
   },
   "gaff": {
     "name": "Gaff",
@@ -61,7 +65,9 @@
     "cleave": 0.5,
     "cleaveRadius": 1,
     "braceArmor": 1,
-    "braceSeconds": 1
+    "braceSeconds": 1,
+    "windup": 4,
+    "backswing": 4
   },
   "burr": {
     "name": "Burr",
@@ -85,7 +91,9 @@
     "prefer": "rigger",
     "mark": "B",
     "sprite": "bug_burr",
-    "threat": 1
+    "threat": 1,
+    "windup": 3,
+    "backswing": 3
   },
   "scute": {
     "name": "Scute",
@@ -110,7 +118,9 @@
     "mark": "Sc",
     "sprite": "bug_scute",
     "threat": 4,
-    "bonusStructure": 0.5
+    "bonusStructure": 0.5,
+    "windup": 5,
+    "backswing": 5
   },
   "scuteHardened": {
     "name": "Hardened Scute",
@@ -135,7 +145,9 @@
     "mark": "H",
     "sprite": "bug_scute_hardened",
     "threat": 4,
-    "bonusStructure": 0.5
+    "bonusStructure": 0.5,
+    "windup": 5,
+    "backswing": 5
   },
   "quill": {
     "name": "Quill",
@@ -161,6 +173,8 @@
     "sprite": "bug_quill",
     "threat": 2,
     "stopAtRange": true,
-    "prefersHigh": true
+    "prefersHigh": true,
+    "windup": 6,
+    "backswing": 6
   }
 }

@@ -2,9 +2,9 @@
 import { Application, Container, Graphics, Sprite, Text, Texture } from 'pixi.js';
 import { AudioBus } from '../audio/audio';
 import { cardCommandIds, formatChord, hotkeyLabel, isReserved, loadSession, matchCommands, readScheme } from '../input/bindings';
-import { normalizeKey, wheelDelta, type NormalizedKey } from '../input/normalize';
+import { CODE_ESCAPE, normalizeKey, wheelDelta, type NormalizedKey } from '../input/normalize';
 import { rightClickAction } from '../input/orders';
-import { keptIfEmpty } from '../input/selection';
+import { clearedIfEmpty } from '../input/selection';
 import { loadGameData, type GameData } from '../sim/data';
 import { type Chord } from '../sim/keylint';
 import { findPath } from '../sim/pathfind';
@@ -13,7 +13,7 @@ import { Camera } from './camera';
 import { ellipseRadii, mapIsoBounds, worldToIso } from './iso';
 import { SpriteLibrary } from './sprites';
 
-interface Marker { x: number; y: number; at: number }
+interface Marker { x: number; y: number; at: number; color: number }
 interface Bill {
   s: number;
   d: number;
@@ -71,12 +71,21 @@ class Game {
   private readonly groups: number[][] = Array.from({ length: 10 }, () => []);
   private targeting: 'move' | 'attack' | 'gather' | 'patrol' | 'rally' | 'flare' | 'repair' | 'wattle' | 'build' | null = null;
   private buildId = '';
+  /** First corner of a Wattle line. The second click places it. */
+  private wattleFrom: { x: number; y: number } | null = null;
+  /** First Demolish press. A second press before this time removes the building. */
+  private demolishArm: { id: number; until: number } | null = null;
+  /** Draw the click rectangles. Toggled from the F10 menu. */
+  private showClicks = false;
+  private readonly flashes = new Map<number, number>();
+  private ghost: Sprite | null = null;
+  private ghostNote: Text | null = null;
+  private wattleNote: Text | null = null;
   /** The Rigger build list is open. Escape closes it and does not clear the selection. */
   private buildMenu = false;
   private uiScale = readUiScale();
   private pressedCommand = '';
   private tip: { text: string; color: number }[] = [];
-  private rallyPulseAt = 0;
   private callTap = 0;
   private box: { x: number; y: number; x2: number; y2: number } | null = null;
   private pointer = { x: 0, y: 0, down: false, button: -1, sx: 0, sy: 0, dragged: false, inside: false };
@@ -267,13 +276,13 @@ class Game {
     const jobs = this.world.takePathRequests();
     if (this.world.gridVersion !== this.gridVersion) {
       this.gridVersion = this.world.gridVersion;
-      this.worker?.postMessage({ type: 'grid', w: this.world.width, h: this.world.height, cells: this.world.grid.slice() });
+      this.worker?.postMessage({ type: 'grid', w: this.world.width, h: this.world.height, cells: this.world.grid.slice(), costs: this.world.moveCost.slice() });
     }
     if (jobs.length === 0) return;
     if (this.worker && this.useWorker) this.worker.postMessage({ type: 'find', jobs });
     else {
       for (const job of jobs) {
-        this.world.submitPath(job.id, findPath(this.world.grid, this.world.width, this.world.height, job.sx, job.sy, job.gx, job.gy, job.radius, { x: job.ex, y: job.ey }));
+        this.world.submitPath(job.id, findPath(this.world.grid, this.world.width, this.world.height, job.sx, job.sy, job.gx, job.gy, job.radius, { x: job.ex, y: job.ey }, this.world.moveCost));
       }
     }
   }
@@ -439,13 +448,54 @@ class Game {
         sprite.position.set(shown.x, shown.y);
         sprite.visible = true;
         sprite.alpha = entity.dead ? Math.max(0, 1 - (this.world.tickCount - entity.deathTick) / (this.world.data.sim.tickHz * 0.8)) : 1;
-        sprite.tint = (this.pulses.get(entity.id) ?? 0) > now ? 0xc5f6f0 : 0xffffff;
+        const flashed = (this.flashes.get(entity.id) ?? 0) > now;
+        sprite.tint = flashed ? 0xe0484a : (this.pulses.get(entity.id) ?? 0) > now ? 0xc5f6f0 : 0xffffff;
       }
     }
     for (const [id, sprite] of this.sprites) {
       if (!seen.has(id)) sprite.visible = false;
     }
+    this.drawGhost();
     this.drawOverlay(alpha, now);
+  }
+
+  /** A see-through picture of the building under the cursor. */
+  private drawGhost(): void {
+    if (!this.ghost) {
+      this.ghost = new Sprite();
+      this.ghost.alpha = 0.65;
+      this.unitLayer.addChild(this.ghost);
+    }
+    if (this.targeting !== 'build' || !this.buildId) {
+      this.ghost.visible = false;
+      if (this.ghostNote) this.ghostNote.visible = false;
+      return;
+    }
+    const world = this.camera.screenToWorld(this.pointer.x, this.pointer.y);
+    const tx = Math.floor(world.x);
+    const ty = Math.floor(world.y);
+    const def = this.data.structures[this.buildId];
+    if (!def) {
+      this.ghost.visible = false;
+      return;
+    }
+    const frame = this.library.frame(def.sprite, 'idle', 'south', 0);
+    const metrics = this.library.metrics(def.sprite);
+    this.ghost.texture = frame.texture;
+    this.ghost.anchor.set(metrics.pivot[0] / metrics.cell[0], metrics.pivot[1] / metrics.cell[1]);
+    this.ghost.scale.x = frame.flip ? -1 : 1;
+    const shown = worldToIso(tx + def.footprint[0] / 2, ty + def.footprint[1] / 2);
+    this.ghost.position.set(shown.x, shown.y);
+    this.ghost.tint = this.world.canPlace(this.buildId, tx, ty) ? 0x3cc86a : 0xe03c38;
+    this.ghost.visible = true;
+    if (!this.ghostNote) {
+      this.ghostNote = new Text({ text: '', style: { fill: 0xfff4c8, fontSize: 14 } });
+      this.unitLayer.addChild(this.ghostNote);
+    }
+    const bill = def.costS ? `${def.costS} ${this.data.strings.sinter}` : def.costD ? `${def.costD} ${this.data.strings.sedge}` : `${def.costN} ${this.data.strings.naphtha}`;
+    this.ghostNote.text = `${def.name}  ${bill}`;
+    this.ghostNote.position.set(shown.x + 12, shown.y - 28);
+    this.ghostNote.visible = true;
   }
 
   private displayEntity(entity: Entity, alpha: number): { x: number; y: number } {
@@ -550,6 +600,9 @@ class Game {
     }
     this.drawSconceRings(g);
     this.drawRally(g, px);
+    this.drawWattlePreview(g, px);
+    this.drawHover(g, px);
+    if (this.targeting === 'attack') this.drawAttackCross(g);
     if (this.shift) this.drawQueues(g, px(2));
     for (let i = this.markers.length - 1; i >= 0; i--) {
       const marker = this.markers[i];
@@ -560,7 +613,12 @@ class Game {
       }
       const iso = worldToIso(marker.x, marker.y);
       const ring = ellipseRadii(0.45 * (1 - age) + 0.15);
-      g.ellipse(iso.x, iso.y, ring.a, ring.b).stroke({ width: px(2), color: 0x3ed0c8, alpha: 1 - age });
+      g.ellipse(iso.x, iso.y, ring.a, ring.b).stroke({ width: px(2), color: marker.color, alpha: 1 - age });
+      if (marker.color === 0xe0484a) {
+        g.moveTo(iso.x - 6, iso.y - 6).lineTo(iso.x + 6, iso.y + 6);
+        g.moveTo(iso.x + 6, iso.y - 6).lineTo(iso.x - 6, iso.y + 6);
+        g.stroke({ width: px(2), color: marker.color, alpha: 1 - age });
+      }
     }
     }
 
@@ -577,13 +635,17 @@ class Game {
     }
   }
 
-  /** Cyan flag and dashed line. Only while the Stake is selected. Drawing it does not affect clicks. */
+  /** Cyan flag and dashed line for every selected building that has a rally. */
   private drawRally(g: Graphics, px: (screen: number) => number): void {
-    const stake = this.world.stake;
-    const marker = this.world.rallyMarker(!!stake && this.selected.includes(stake.id));
-    if (!marker || !stake) return;
-    const from = worldToIso(stake.x, stake.y);
-    const to = worldToIso(marker.x, marker.y);
+    const hosts = this.selected
+      .map((id) => this.world.byId(id))
+      .filter((entity): entity is Entity => !!entity && !entity.dead && entity.hasRally && (entity.kind === 'stake' || entity.kind === 'yard' || entity.kind === 'range'));
+    for (const host of hosts) this.paintRally(g, px, host.x, host.y, host.rallyX, host.rallyY, host.kind === 'stake');
+  }
+
+  private paintRally(g: Graphics, px: (screen: number) => number, x: number, y: number, rx: number, ry: number, pulse: boolean): void {
+    const from = worldToIso(x, y);
+    const to = worldToIso(rx, ry);
     const dist = Math.hypot(to.x - from.x, to.y - from.y);
     const steps = Math.max(1, Math.floor(dist / 10));
     for (let i = 0; i < steps; i += 2) {
@@ -593,11 +655,63 @@ class Game {
       g.lineTo(from.x + (to.x - from.x) * t1, from.y + (to.y - from.y) * t1);
     }
     g.stroke({ width: px(1.5), color: 0x3ed0c8, alpha: 0.95 });
-    const scale = marker.pulse ? 1 + 0.45 * Math.max(0, Math.sin(((this.rallyPulseAt ? performance.now() - this.rallyPulseAt : 0) / 1000) * Math.PI * 4)) : 1;
-    if (marker.pulse && !this.rallyPulseAt) this.rallyPulseAt = performance.now();
-    if (!marker.pulse) this.rallyPulseAt = 0;
+    const beating = pulse && !!this.world.rallyMarker(true)?.pulse;
+    const scale = beating ? 1 + 0.45 * Math.max(0, Math.sin((performance.now() / 1000) * Math.PI * 4)) : 1;
     g.moveTo(to.x, to.y).lineTo(to.x, to.y - 16 * scale).stroke({ width: px(2), color: 0x3ed0c8 });
-    g.ellipse(to.x, to.y - 16 * scale, 7 * scale, 4 * scale).fill({ color: 0x3ed0c8, alpha: marker.pulse ? 1 : 0.9 });
+    g.ellipse(to.x, to.y - 16 * scale, 7 * scale, 4 * scale).fill({ color: 0x3ed0c8, alpha: 0.95 });
+  }
+
+  /** The Wattle line follows the mouse until the second click. */
+  private drawWattlePreview(g: Graphics, px: (screen: number) => number): void {
+    if (this.targeting !== 'wattle' || !this.wattleFrom) {
+      if (this.wattleNote) this.wattleNote.visible = false;
+      return;
+    }
+    const world = this.camera.screenToWorld(this.pointer.x, this.pointer.y);
+    const end = snapEnd(this.wattleFrom, { x: Math.floor(world.x), y: Math.floor(world.y) });
+    const tiles = lineTiles(this.wattleFrom.x + 0.5, this.wattleFrom.y + 0.5, end.x + 0.5, end.y + 0.5);
+    const cost = this.data.structures.wattle?.costD ?? 0;
+    for (const tile of tiles) {
+      const shown = worldToIso(tile.x + 0.5, tile.y + 0.5);
+      const ring = ellipseRadii(0.35);
+      g.ellipse(shown.x, shown.y, ring.a, ring.b).stroke({ width: px(2), color: 0xe8b030, alpha: 0.9 });
+    }
+    const label = worldToIso(end.x + 0.5, end.y + 0.5);
+    if (!this.wattleNote) {
+      this.wattleNote = new Text({ text: '', style: { fill: 0xfff4c8, fontSize: 14 } });
+      this.unitLayer.addChild(this.wattleNote);
+    }
+    this.wattleNote.text = `${tiles.length}  ${tiles.length * cost} ${this.data.strings.sedge}`;
+    this.wattleNote.position.set(label.x + 8, label.y - 18);
+    this.wattleNote.visible = true;
+  }
+
+  /** Faint outline for the thing the current selection would act on. */
+  private drawHover(g: Graphics, px: (screen: number) => number): void {
+    if (!this.pointer.inside || this.menu) return;
+    const hit = this.pick(this.pointer.x, this.pointer.y);
+    if (!hit || hit.dead) return;
+    const friendly = hit.team === 'player';
+    const enemy = hit.team === 'bug';
+    const node = this.data.resources.nodes.includes(hit.kind);
+    const wouldGather = node && this.selected.some((id) => this.world.byId(id)?.kind === 'rigger');
+    const wouldAttack = enemy && this.selected.some((id) => {
+      const unit = this.world.byId(id);
+      return !!unit && !unit.dead && !unit.structure;
+    });
+    if (!friendly && !wouldGather && !wouldAttack) return;
+    const shown = worldToIso(hit.x, hit.y);
+    const ring = ellipseRadii(Math.max(0.35, hit.radius + 0.12));
+    const color = wouldAttack ? 0xe0484a : wouldGather ? 0xe8b030 : 0xf4efe4;
+    g.ellipse(shown.x, shown.y, ring.a, ring.b).stroke({ width: px(1.5), color, alpha: 0.55 });
+  }
+
+  /** A red cross drawn on top of the crosshair cursor. */
+  private drawAttackCross(g: Graphics): void {
+    const world = this.camera.screenToWorld(this.pointer.x, this.pointer.y);
+    const shown = worldToIso(world.x, world.y);
+    g.moveTo(shown.x - 8, shown.y).lineTo(shown.x + 8, shown.y).stroke({ width: 2, color: 0xe0484a });
+    g.moveTo(shown.x, shown.y - 8).lineTo(shown.x, shown.y + 8).stroke({ width: 2, color: 0xe0484a });
   }
 
   private drawQueues(g: Graphics, width: number): void {
@@ -646,6 +760,7 @@ class Game {
     if (now < this.hintUntil) {
       this.hud.addChild(text(this.data.strings.groupHint, cssW / 2, top + edge * 0.45 + font + 4, Math.round(13 * scale), 0xe8b030, 0.5));
     }
+    if (this.showClicks) this.drawClickDebug();
     this.drawTip(cssW, cssH);
     if (this.menu) this.drawMenu(cssW, cssH);
     if (this.cheat) this.drawCheat(cssW, cssH);
@@ -659,12 +774,16 @@ class Game {
     const font = Math.round(14 * scale);
     const stake = this.world.stake;
     const menuW = Math.round(72 * scale);
+    const fullW = Math.round(28 * scale);
+    const fullX = edge + menuW + Math.round(8 * scale);
     this.hitButton(edge, edge * 0.35, menuW, Math.max(font + 8, barH - edge), 'menu', () => {});
     this.hud.addChild(text(this.data.strings.menu, edge + menuW / 2, barH / 2, font, 0xf4efe4, 0.5, 0.5));
+    this.hitButton(fullX, edge * 0.35, fullW, Math.max(font + 8, barH - edge), 'fullscreen', () => {});
+    this.hud.addChild(text(document.fullscreenElement ? '▣' : '▢', fullX + fullW / 2, barH / 2, font, 0xf4efe4, 0.5, 0.5));
     if (stake) {
       const ratio = Math.max(0, stake.hp / stake.maxHp);
       const g = new Graphics();
-      const barX = edge + menuW + Math.round(16 * scale);
+      const barX = fullX + fullW + Math.round(12 * scale);
       g.rect(barX, barH / 2 - 6, Math.round(140 * scale), 12).fill({ color: 0x12161c });
       g.rect(barX, barH / 2 - 6, Math.round(140 * scale) * ratio, 12).fill({ color: ratio <= 0.33 ? 0xe03c38 : 0x3cc86a });
       this.hud.addChild(g);
@@ -679,7 +798,7 @@ class Game {
     const center = `${formatClock(secs)}  ${this.data.strings.wave} ${info.wave}  ${this.data.strings.threat} ${info.threat}  ${formatClock(info.seconds)}${flag}${welts ? `  ${welts}` : ''}`;
     const sinterColor = now < this.shortageUntil ? 0xe03c38 : now < this.incomeUntil ? 0xfff4c8 : 0xf4efe4;
     const resourceLeft = this.drawResources(cssW, barH, font, sinterColor);
-    const leftLimit = edge + menuW + Math.round(170 * scale);
+    const leftLimit = edge + menuW + fullW + Math.round(180 * scale);
     const room = resourceLeft - leftLimit;
     const plateFont = room < center.length * font * 0.5 ? Math.max(11, Math.round(font * 0.8)) : font;
     const mid = leftLimit + room / 2;
@@ -792,7 +911,22 @@ class Game {
       g.rect(bx, by + size + 1, size * ratio, 3).fill({ color: 0x3cc86a });
       this.hud.addChild(g);
       this.hud.addChild(text(entity.mark || entity.name.slice(0, 1), bx + size / 2, by + size / 2, small, 0xf4efe4, 0.5, 0.5));
+      this.ui.push({ x: bx, y: by, w: size, h: size, id: `pick-${entity.id}` });
+      if (entity.structure) {
+        const queued = entity.kind === 'stake' ? this.world.previewQueue().length : entity.queue.length;
+        if (queued > 0) this.hud.addChild(text(String(queued), bx + size - 2, by + 2, Math.max(10, small - 1), 0xe8b030, 1, 0));
+      }
     });
+    const producers = entities.filter((entity) => entity.kind === 'yard' || entity.kind === 'range' || entity.kind === 'stake');
+    if (producers.length > 1) {
+      let y = bottomY + edge * 0.35 + Math.ceil(Math.min(entities.length, 24) / 12) * (size + 10) + 4;
+      producers.slice(0, 4).forEach((entity) => {
+        this.hud.addChild(text(entity.name, x, y, small, 0xf4efe4, 0, 0));
+        const queue = entity.kind === 'stake' ? this.world.previewQueue() : entity.queue;
+        this.drawQueue(x + Math.round(70 * scale), y - 8, queue, entity.kind === 'stake' ? 0 : entity.id);
+        y += Math.round(36 * scale) + 8;
+      });
+    }
   }
 
   /** Selected building: a large bar, seconds left, and the queue. Clicking an icon cancels it. */
@@ -860,13 +994,20 @@ class Game {
       const hovered = this.inHud(this.pointer.x, this.pointer.y, { x, y, w: button, h: button, id: '' });
       const pressed = this.held.has(id) || this.pressedCommand === id;
       const g = new Graphics();
-      const fill = afford ? (pressed ? 0x157a80 : hovered ? 0x2a4038 : 0x241c16) : 0x3a342c;
-      const stroke = afford ? (hovered || pressed ? 0xc5f6f0 : 0x3ed0c8) : 0x6a6458;
+      const armed = id === 'demolish' && !!this.demolishArm && this.selected.includes(this.demolishArm.id) && now < this.demolishArm.until;
+      const unfinished = id === 'demolish' && this.selected.some((sid) => {
+        const entity = this.world.byId(sid);
+        return !!entity && entity.constructLeft > 0 && entity.kind !== 'stake';
+      });
+      const face = unfinished ? this.data.strings.demolishCancel : armed ? this.data.strings.pressAgain : command.label;
+      const fill = armed ? 0x8a2428 : afford ? (pressed ? 0x157a80 : hovered ? 0x2a4038 : 0x241c16) : 0x3a342c;
+      const stroke = armed ? 0xe0484a : afford ? (hovered || pressed ? 0xc5f6f0 : 0x3ed0c8) : 0x6a6458;
       g.roundRect(x, y, button, button, 4).fill({ color: fill });
       g.roundRect(x, y, button, button, 4).stroke({ width: hovered || pressed ? 2 : 1, color: stroke });
       this.hud.addChild(g);
       const labelColor = afford ? 0xf4efe4 : 0xe4e0d8;
-      this.hud.addChild(text(command.label, x + button / 2, y + button * 0.28, Math.max(12, Math.round(button * 0.18)), labelColor, 0.5, 0.5));
+      const faceSize = Math.max(11, Math.min(Math.round(button * 0.16), Math.floor((button - 12) / Math.max(face.length, 1) * 1.7)));
+      this.hud.addChild(text(face, x + button / 2, y + button * 0.28, faceSize, armed ? 0xfff4c8 : labelColor, 0.5, 0.5));
       const key = hotkeyLabel(command, this.scheme);
       this.hud.addChild(text(key, x + button - 6, y + 4, Math.max(11, Math.round(button * 0.16)), 0xe8b030, 1, 0));
       if (bill && (bill.s > 0 || bill.d > 0 || bill.n > 0)) this.drawCost(g, x + 6, y + button - 8, bill);
@@ -915,7 +1056,7 @@ class Game {
   private drawMenu(cssW: number, cssH: number): void {
     const { scale } = this.layout;
     const panelW = Math.round(420 * scale);
-    const panelH = Math.round(460 * scale);
+    const panelH = Math.min(Math.round(520 * scale), Math.max(280, cssH - this.layout.edge * 2));
     const g = new Graphics();
     g.rect(0, 0, cssW, cssH).fill({ color: 0x0b0d12, alpha: 0.72 });
     g.roundRect(cssW / 2 - panelW / 2, cssH / 2 - panelH / 2, panelW, panelH, 4).fill({ color: 0x16130f });
@@ -927,7 +1068,7 @@ class Game {
     y += Math.round(40 * scale);
     const rows = [
       ['resume', this.data.strings.resume],
-      ['fullscreen', this.data.strings.fullscreen],
+      ['fullscreen', document.fullscreenElement ? this.data.strings.fullscreenOff : this.data.strings.fullscreenOn],
       ['scheme', this.scheme === 'grid' ? this.data.strings.schemeGrid : this.data.strings.schemeMnemonic],
       ['restart', this.data.strings.restart],
     ];
@@ -946,6 +1087,8 @@ class Game {
       this.paintMenuButton(sx, y, scaleW, rowH - 6, `scale-${value}`, `${Math.round(value * 100)}%`, value === this.uiScale);
     });
     y += rowH + Math.round(8 * scale);
+    this.paintMenuButton(left, y, buttonW, rowH - 6, 'click-areas', this.data.strings.clickAreas, this.showClicks);
+    y += rowH;
     this.data.sounds.channels.forEach((channel, i) => {
       const x = left + i * Math.round(90 * scale);
       this.hud.addChild(text(channel, x + 30, y, Math.round(12 * scale), 0xc9d4dc, 0.5));
@@ -1062,16 +1205,19 @@ class Game {
     const globalHit = matchCommands(this.data.commands, key, this.scheme, globalIds);
     const anyHit = matchCommands(this.data.commands, key, this.scheme);
     const hit = cardHit ?? globalHit;
-    const prevent = this.data.keys.alwaysPrevent.includes(key.code) || anyHit !== null;
+    const prevent = key.code !== CODE_ESCAPE && (this.data.keys.alwaysPrevent.includes(key.code) || anyHit !== null);
     if (prevent) event.preventDefault();
     if (this.menu) {
       if (hit?.command.id === 'menu' || hit?.command.id === 'cancel') this.menu = false;
       return;
     }
-    if (this.targeting && (hit?.command.id === 'cancel' || key.code === this.data.commands.find((command) => command.id === 'cancel')?.defaults.mnemonic[0]?.key)) {
+    if (this.targeting && (hit?.command.id === 'cancel' || key.code === CODE_ESCAPE)) {
       this.targeting = null;
+      this.wattleFrom = null;
+      this.demolishArm = null;
       return;
     }
+    if (key.code === CODE_ESCAPE) this.demolishArm = null;
     if (!hit) return;
     this.held.add(hit.command.id);
     this.audio.play('ui.button');
@@ -1103,7 +1249,7 @@ class Game {
     else if (id === 'cycle-type') this.cycleType();
     else if (id === 'idle-rigger') this.cycleIdle();
     else if (id === 'idle-riggers-all') this.selectIdle(true);
-    else if (id === 'select-carbines') this.selectAll('carbine');
+    else if (id === 'select-army') this.selectArmy();
     else if (id === 'menu') this.menu = !this.menu;
     else if (id === 'cheat-sheet') this.cheat = !this.cheat;
     else if (id === 'debug-overlay') this.debug = !this.debug;
@@ -1123,6 +1269,7 @@ class Game {
     else if (id === 'hold') this.orderUnits({ type: 'hold', x: 0, y: 0, targetId: 0, seamId: 0 });
     else if (id === 'return') this.orderUnits({ type: 'return', x: this.world.stake?.x ?? 0, y: this.world.stake?.y ?? 0, targetId: 0, seamId: 0 });
     else if (id === 'cancel') this.cancelSelection();
+    else if (id === 'demolish') this.armDemolish();
     else if (id === 'train-rigger') this.train('rigger');
     else if (id === 'train-carbine') this.train('carbine');
     else if (id === 'train-gaff') this.train('gaff');
@@ -1132,7 +1279,10 @@ class Game {
     else if (id === 'build-yard') this.armBuild('yard');
     else if (id === 'build-range') this.armBuild('range');
     else if (id === 'build-sconce') this.armBuild('sconce');
-    else if (id === 'build-wattle') this.targeting = 'wattle';
+    else if (id === 'build-wattle') {
+      this.wattleFrom = null;
+      this.targeting = 'wattle';
+    }
     else if (id === 'repair') this.targeting = 'repair';
     else if (id === 'build-gate') this.gateSelected();
     else if (id === 'lock-gate') this.selected.forEach((gateId) => this.world.issueLock(gateId));
@@ -1242,12 +1392,7 @@ class Game {
     this.pointer.dragged = false;
     const box = this.box;
     this.box = null;
-    if (dragged && box) {
-      if (this.targeting === 'wattle') {
-        this.placeWattle(box);
-        this.targeting = null;
-        return;
-      }
+    if (dragged && box && this.targeting !== 'wattle' && this.targeting !== 'build') {
       this.boxSelect(box, event.shiftKey);
       return;
     }
@@ -1260,9 +1405,14 @@ class Game {
 
   private onUi(rect: Rect, event: PointerEvent): void {
     this.audio.play('ui.button');
+    if (rect.id.startsWith('pick-')) {
+      this.portraitClick(Number(rect.id.slice(5)), event);
+      return;
+    }
     if (rect.id === 'menu') this.menu = !this.menu;
     else if (rect.id === 'resume') this.menu = false;
     else if (rect.id === 'fullscreen') void this.fullscreen();
+    else if (rect.id === 'click-areas') this.showClicks = !this.showClicks;
     else if (rect.id === 'scheme') {
       this.scheme = this.scheme === 'grid' ? 'mnemonic' : 'grid';
       const current = localStorage.getItem('lantern-line-keys');
@@ -1298,7 +1448,7 @@ class Game {
     } else if (this.targeting === 'attack') {
       this.orderUnits({ type: 'attackMove', x: world.x, y: world.y, targetId: 0, seamId: 0 }, true);
       this.targeting = null;
-      this.mark(world.x, world.y);
+      this.mark(world.x, world.y, 0xe0484a);
     } else this.camera.centerOn(world.x, world.y);
   }
 
@@ -1315,9 +1465,8 @@ class Game {
     const hit = this.pick(event.clientX, event.clientY);
     const now = performance.now();
     if (!hit) {
-      // Empty ground does nothing. The current selection stays.
-      const kept = keptIfEmpty(this.selected, []);
-      if (kept) this.setSelection(kept);
+      const cleared = clearedIfEmpty(this.selected, []);
+      if (cleared) this.setSelection(cleared);
       return;
     }
     if (event.shiftKey) {
@@ -1326,7 +1475,7 @@ class Game {
     }
     const same = this.lastClick.id === hit.id && now - this.lastClick.at < this.data.view.doubleTapMs;
     this.lastClick = { id: hit.id, at: now };
-    if (same || event.ctrlKey || event.metaKey) this.selectVisible(hit.kind);
+    if ((same || event.ctrlKey || event.metaKey) && hit.team === 'player') this.selectVisible(hit.kind);
     else this.setSelection([hit.id]);
   }
 
@@ -1338,7 +1487,14 @@ class Game {
       this.world.issueBuild(this.buildId, [{ x: Math.floor(world.x), y: Math.floor(world.y) }]);
       this.audio.play('ui.order_tick');
     } else if (this.targeting === 'wattle') {
-      this.world.issueBuild('wattle', [{ x: Math.floor(world.x), y: Math.floor(world.y) }]);
+      const tile = { x: Math.floor(world.x), y: Math.floor(world.y) };
+      if (!this.wattleFrom) {
+        this.wattleFrom = tile;
+        return;
+      }
+      const end = snapEnd(this.wattleFrom, tile);
+      this.world.issueBuild('wattle', lineTiles(this.wattleFrom.x + 0.5, this.wattleFrom.y + 0.5, end.x + 0.5, end.y + 0.5));
+      this.wattleFrom = null;
       this.audio.play('ui.order_tick');
     } else if (this.targeting === 'flare') {
       this.world.issueFlare(world.x, world.y);
@@ -1346,12 +1502,13 @@ class Game {
     } else if (this.targeting === 'repair' && hit) {
       this.orderUnits({ type: 'repair', x: hit.x, y: hit.y, targetId: hit.id, seamId: 0 }, queue);
     } else if (this.targeting === 'rally') {
-      this.world.issueRally(world.x, world.y, hit?.kind === 'seam' ? hit.id : 0);
+      const node = hit && this.data.resources.nodes.includes(hit.kind) ? hit : null;
+      this.world.issueRally(node ? node.x : world.x, node ? node.y : world.y, node ? node.id : 0, this.productionSelected().map((entity) => entity.id));
       this.audio.play('ui.order_tick');
       this.mark(world.x, world.y);
     } else if (this.targeting === 'attack') {
       this.orderUnits({ type: 'attackMove', x: world.x, y: world.y, targetId: 0, seamId: 0 }, queue);
-      this.mark(world.x, world.y);
+      this.mark(world.x, world.y, 0xe0484a);
     } else if (this.targeting === 'patrol') {
       this.orderUnits({ type: 'patrol', x: world.x, y: world.y, targetId: 0, seamId: 0 }, queue);
       this.mark(world.x, world.y);
@@ -1372,6 +1529,27 @@ class Game {
   }
 
   private rightClick(event: PointerEvent): void {
+    if (this.targeting === 'wattle' || this.targeting === 'build') {
+      this.targeting = null;
+      this.wattleFrom = null;
+      return;
+    }
+    const buildings = this.productionSelected();
+    const unitsSelected = this.selected.some((id) => {
+      const entity = this.world.byId(id);
+      return entity && !entity.dead && !entity.structure;
+    });
+    if (buildings.length > 0) {
+      const world = this.camera.screenToWorld(event.clientX, event.clientY);
+      const hit = this.pick(event.clientX, event.clientY);
+      const node = hit && this.data.resources.nodes.includes(hit.kind) ? hit : null;
+      this.world.issueRally(node ? node.x : world.x, node ? node.y : world.y, node ? node.id : 0, buildings.map((entity) => entity.id));
+      if (!unitsSelected) {
+        this.audio.play('ui.order_tick');
+        this.mark(node ? node.x : world.x, node ? node.y : world.y);
+        return;
+      }
+    }
     const minimap = this.ui.find((rect) => rect.id === 'minimap' && this.inHud(event.clientX, event.clientY, rect));
     if (minimap) {
       this.minimapPointer(event, true);
@@ -1389,7 +1567,10 @@ class Game {
     const hit = this.pick(event.clientX, event.clientY);
     const queue = event.shiftKey;
     const action = rightClickAction(hit, this.data.resources.nodes);
-    if (action === 'attack' && hit) this.orderUnits({ type: 'attack', x: hit.x, y: hit.y, targetId: hit.id, seamId: 0 }, queue);
+    if (action === 'attack' && hit) {
+      this.orderUnits({ type: 'attack', x: hit.x, y: hit.y, targetId: hit.id, seamId: 0 }, queue);
+      this.flashes.set(hit.id, performance.now() + 180);
+    }
     else if (action === 'gather' && hit) {
       this.orderUnits({ type: 'gather', x: hit.x, y: hit.y, targetId: 0, seamId: hit.id }, queue);
       this.mark(hit.x, hit.y);
@@ -1400,13 +1581,6 @@ class Game {
       this.orderUnits({ type: 'move', x: world.x, y: world.y, targetId: 0, seamId: 0 }, queue);
       this.mark(world.x, world.y);
     }
-  }
-
-  private placeWattle(box: { x: number; y: number; x2: number; y2: number }): void {
-    const from = this.camera.screenToWorld(box.x, box.y);
-    const to = this.camera.screenToWorld(box.x2, box.y2);
-    this.world.issueBuild('wattle', lineTiles(from.x, from.y, to.x, to.y));
-    this.audio.play('ui.order_tick');
   }
 
   private orderUnits(order: Order, queue = this.shift): void {
@@ -1450,22 +1624,25 @@ class Game {
   }
 
   private train(unit: string): void {
-    const count = this.shift ? 5 : 1;
-    const ready = (kind: Entity['kind']) => this.world.entities.find((entity) => !entity.dead && entity.kind === kind && entity.operational);
-    const hostKind = unit === 'gaff' ? 'yard' : unit === 'carbine' ? 'range' : null;
-    if (hostKind) {
-      const selected = this.selected
-        .map((id) => this.world.byId(id))
-        .find((entity) => entity && !entity.dead && entity.kind === hostKind && entity.operational);
-      const host = selected ?? ready(hostKind);
-      if (!host) {
-        const pending = this.world.entities.some((entity) => !entity.dead && entity.kind === hostKind && !entity.operational);
-        const missing = hostKind === 'yard' ? this.data.strings.requiresYard : this.data.strings.requiresRange;
-        this.banner = { text: pending ? this.data.strings.stillBuilding : missing, until: performance.now() + 2200 };
-        return;
-      }
-      this.world.issueTrain(unit, count, host.id);
-    } else this.world.issueTrain(unit, count, 0);
+    const hostKind = unit === 'gaff' ? 'yard' : unit === 'carbine' ? 'range' : 'stake';
+    const chosen = this.selected
+      .map((id) => this.world.byId(id))
+      .filter((entity): entity is Entity => !!entity && !entity.dead && entity.kind === hostKind && entity.operational);
+    const pool = chosen.length > 0
+      ? chosen
+      : this.world.entities.filter((entity) => !entity.dead && entity.kind === hostKind && entity.operational);
+    if (pool.length === 0) {
+      const pending = this.world.entities.some((entity) => !entity.dead && entity.kind === hostKind && !entity.operational);
+      const missing = hostKind === 'range' ? this.data.strings.requiresRange : hostKind === 'yard' ? this.data.strings.requiresYard : this.data.strings.requiresStake;
+      this.banner = { text: pending ? this.data.strings.stillBuilding : missing, until: performance.now() + 2200 };
+      return;
+    }
+    const lengthOf = (entity: Entity) => (entity.kind === 'stake' ? this.world.previewQueue().length : entity.queue.length);
+    let host = pool[0];
+    for (const entity of pool) {
+      if (lengthOf(entity) < lengthOf(host)) host = entity;
+    }
+    this.world.issueTrain(unit, 1, host.kind === 'stake' ? 0 : host.id);
     this.audio.play('ui.button');
   }
 
@@ -1547,7 +1724,8 @@ class Game {
     const font = Math.round(13 * scale);
     const width = Math.round(280 * scale);
     const pad = Math.round(8 * scale);
-    const height = this.tip.length * (font + 4) + pad * 2;
+    const wrapped = this.tip.flatMap((line) => wrapText(line.text, width - pad * 2, font).map((part) => ({ text: part, color: line.color })));
+    const height = wrapped.length * (font + 4) + pad * 2;
     const px = this.pointer.x - this.hud.position.x;
     const py = this.pointer.y - this.hud.position.y;
     let x = px + 16;
@@ -1560,7 +1738,7 @@ class Game {
     g.roundRect(x, y, width, height, 4).fill({ color: 0x16130f, alpha: 0.96 });
     g.roundRect(x, y, width, height, 4).stroke({ width: 1, color: 0x3ed0c8 });
     this.hud.addChild(g);
-    this.tip.forEach((line, i) => {
+    wrapped.forEach((line, i) => {
       this.hud.addChild(text(line.text, x + pad, y + pad + i * (font + 4), font, line.color, 0, 0));
     });
   }
@@ -1583,7 +1761,7 @@ class Game {
     });
     const hit = this.pointer.inside ? this.pick(this.pointer.x, this.pointer.y) : null;
     const gather = riggers && !!hit && !hit.dead && this.data.resources.nodes.includes(hit.kind);
-    this.app.canvas.style.cursor = gather ? 'grab' : 'default';
+    this.app.canvas.style.cursor = this.targeting === 'attack' ? 'crosshair' : gather ? 'grab' : 'default';
   }
 
   private inHud(px: number, py: number, rect: Rect): boolean {
@@ -1641,19 +1819,16 @@ class Game {
       return ellipseHits(p.x, p.y, radii.a * this.camera.zoom, radii.b * this.camera.zoom, rect);
     });
     let picked = units;
-    if (units.some((entity) => entity.kind === 'carbine')) picked = units.filter((entity) => entity.kind === 'carbine');
     if (picked.length === 0) {
-      const stake = this.world.stake;
-      if (stake) {
-        const p = this.camera.worldToScreen(stake.x, stake.y);
-        const radii = ellipseRadii(stake.radius);
-        if (ellipseHits(p.x, p.y, radii.a * this.camera.zoom, radii.b * this.camera.zoom, rect)) {
-          this.setSelection([stake.id]);
-          return;
-        }
-      }
-      const kept = keptIfEmpty(this.selected, []);
-      if (kept) this.setSelection(kept);
+      picked = this.world.entities.filter((entity) => {
+        if (entity.dead || entity.team !== 'player' || !entity.structure || entity.kind === 'seam' || entity.kind === 'thicket') return false;
+        const p = this.camera.worldToScreen(entity.x, entity.y);
+        return pointIn(p.x, p.y, rect.x, rect.y, rect.w, rect.h);
+      });
+    }
+    if (picked.length === 0) {
+      const cleared = clearedIfEmpty(this.selected, []);
+      if (cleared) this.setSelection(cleared);
       return;
     }
     const ids = picked.map((entity) => entity.id);
@@ -1661,41 +1836,85 @@ class Game {
   }
 
   private pick(sx: number, sy: number): Entity | null {
-    let best: Entity | null = null;
-    let bestScore = -1;
-    for (const entity of this.world.entities) {
-      if (!this.visibleEntity(entity) || (entity.dead && entity.kind !== 'stake')) continue;
+    const hits = this.world.entities.filter((entity) => {
+      if (!this.visibleEntity(entity) || (entity.dead && entity.kind !== 'stake')) return false;
       const rect = this.hitRect(entity);
-      if (!pointIn(sx, sy, rect.x, rect.y, rect.w, rect.h)) continue;
-      const score = priority(entity) * 100000 + worldToIso(entity.x, entity.y).y;
-      if (score > bestScore) {
-        bestScore = score;
-        best = entity;
-      }
+      return pointIn(sx, sy, rect.x, rect.y, rect.w, rect.h);
+    });
+    hits.sort((a, b) => worldToIso(b.x, b.y).y - worldToIso(a.x, a.y).y);
+    let padded: Entity | null = null;
+    for (const entity of hits) {
+      const solid = this.opaqueAt(entity, sx, sy);
+      if (solid === true) return entity;
+      if (solid === null && this.insideSprite(entity, sx, sy)) return entity;
+      if (!padded && this.smallPad(entity)) padded = entity;
     }
-    return best;
+    return padded;
   }
 
-  private hitRect(entity: Entity): Rect {
+  /** True when the pointer is on a drawn pixel. Null when the picture cannot be read. */
+  private opaqueAt(entity: Entity, sx: number, sy: number): boolean | null {
+    const rect = this.spriteRect(entity);
+    if (!pointIn(sx, sy, rect.x, rect.y, rect.w, rect.h)) return false;
     const id = spriteId(entity);
-    const metrics = this.library.metrics(id);
+    const frame = this.picture(entity, id, this.displayAnim(entity), facingName(entity.facing), this.animClock);
+    const source = frame.texture?.source?.resource as CanvasImageSource | undefined;
+    if (!source || !frame.texture) return null;
+    const localX = Math.floor(((sx - rect.x) / rect.w) * frame.texture.frame.width);
+    const localY = Math.floor(((sy - rect.y) / rect.h) * frame.texture.frame.height);
+    const canvas = pickCanvas();
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return null;
+    try {
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.drawImage(source, frame.texture.frame.x + localX, frame.texture.frame.y + localY, 1, 1, 0, 0, 1, 1);
+      return ctx.getImageData(0, 0, 1, 1).data[3] > 16;
+    } catch {
+      return null;
+    }
+  }
+
+  private insideSprite(entity: Entity, sx: number, sy: number): boolean {
+    const rect = this.spriteRect(entity);
+    return pointIn(sx, sy, rect.x, rect.y, rect.w, rect.h);
+  }
+
+  private smallPad(entity: Entity): boolean {
+    const metrics = this.library.metrics(spriteId(entity));
+    const zoom = this.camera.zoom;
+    return metrics.cell[0] * zoom < this.minClick() || metrics.cell[1] * zoom < this.minClick();
+  }
+
+  private minClick(): number {
+    return this.data.view.selectionMinPx * this.uiScale;
+  }
+
+  private spriteRect(entity: Entity): Rect {
+    const metrics = this.library.metrics(spriteId(entity));
     const p = this.camera.worldToScreen(entity.x, entity.y);
     const zoom = this.camera.zoom;
     const sw = metrics.cell[0] * zoom;
     const sh = metrics.cell[1] * zoom;
     const ax = metrics.pivot[0] / metrics.cell[0];
     const ay = metrics.pivot[1] / metrics.cell[1];
-    let x = p.x - ax * sw - this.data.view.selectionPadPx;
-    let y = p.y - ay * sh - this.data.view.selectionPadPx;
-    let w = sw + this.data.view.selectionPadPx * 2;
-    let h = sh + this.data.view.selectionPadPx * 2;
-    if (w < this.data.view.selectionMinPx) {
-      x -= (this.data.view.selectionMinPx - w) / 2;
-      w = this.data.view.selectionMinPx;
+    return { x: p.x - ax * sw, y: p.y - ay * sh, w: sw, h: sh, id: '' };
+  }
+
+  private hitRect(entity: Entity): Rect {
+    const body = this.spriteRect(entity);
+    const pad = this.data.view.selectionPadPx;
+    const min = this.minClick();
+    let x = body.x - pad;
+    let y = body.y - pad;
+    let w = body.w + pad * 2;
+    let h = body.h + pad * 2;
+    if (w < min) {
+      x -= (min - w) / 2;
+      w = min;
     }
-    if (h < this.data.view.selectionMinPx) {
-      y -= (this.data.view.selectionMinPx - h) / 2;
-      h = this.data.view.selectionMinPx;
+    if (h < min) {
+      y -= (min - h) / 2;
+      h = min;
     }
     return { x, y, w, h, id: '' };
   }
@@ -1715,12 +1934,49 @@ class Game {
   }
 
   private selectVisible(kind: Entity['kind']): void {
-    const ids = this.world.entities.filter((entity) => entity.kind === kind && !entity.dead && this.onScreen(entity)).map((entity) => entity.id);
+    const ids = this.world.entities.filter((entity) => entity.kind === kind && entity.team === 'player' && !entity.dead && this.onScreen(entity)).map((entity) => entity.id);
     this.setSelection(ids);
   }
 
-  private selectAll(kind: Entity['kind']): void {
-    this.setSelection(this.world.entities.filter((entity) => entity.kind === kind && !entity.dead && entity.team === 'player').map((entity) => entity.id));
+  private selectArmy(): void {
+    this.setSelection(this.world.entities.filter((entity) => !entity.dead && entity.team === 'player' && (entity.kind === 'gaff' || entity.kind === 'carbine')).map((entity) => entity.id));
+  }
+
+  private portraitClick(id: number, event: PointerEvent): void {
+    const entity = this.world.byId(id);
+    if (!entity) return;
+    if (event.shiftKey) {
+      this.setSelection(this.selected.filter((item) => item !== id));
+      return;
+    }
+    if (event.ctrlKey || event.metaKey) {
+      this.setSelection(this.selected.filter((item) => this.world.byId(item)?.kind === entity.kind));
+      return;
+    }
+    this.setSelection([id]);
+  }
+
+  private productionSelected(): Entity[] {
+    return this.selected
+      .map((id) => this.world.byId(id))
+      .filter((entity): entity is Entity => !!entity && !entity.dead && (entity.kind === 'stake' || entity.kind === 'yard' || entity.kind === 'range'));
+  }
+
+  private armDemolish(): void {
+    const building = this.selected.map((id) => this.world.byId(id)).find((entity) => entity && !entity.dead && entity.structure && entity.team === 'player' && entity.kind !== 'stake');
+    if (!building) return;
+    if (building.constructLeft > 0) {
+      this.world.issueDemolish(building.id);
+      this.demolishArm = null;
+      return;
+    }
+    const now = performance.now();
+    if (this.demolishArm && this.demolishArm.id === building.id && now < this.demolishArm.until) {
+      this.world.issueDemolish(building.id);
+      this.demolishArm = null;
+      return;
+    }
+    this.demolishArm = { id: building.id, until: now + this.data.sim.demolishConfirmSeconds * 1000 };
   }
 
   private selectIdle(all: boolean): void {
@@ -1739,7 +1995,7 @@ class Game {
   }
 
   private cycleType(): void {
-    const kinds = unique(this.selected.map((id) => this.world.byId(id)?.kind).filter((kind): kind is Entity['kind'] => kind === 'rigger' || kind === 'carbine'));
+    const kinds = unique(this.selected.map((id) => this.world.byId(id)?.kind).filter((kind): kind is Entity['kind'] => kind === 'rigger' || kind === 'carbine' || kind === 'gaff'));
     if (kinds.length < 2 || !this.activeKind) return;
     const index = kinds.indexOf(this.activeKind);
     this.activeKind = kinds[(index + 1) % kinds.length] ?? null;
@@ -1791,8 +2047,8 @@ class Game {
     return this.selected.length > 0 && this.selected.every((id) => this.world.byId(id)?.kind === 'stake');
   }
 
-  private mark(x: number, y: number): void {
-    this.markers.push({ x, y, at: performance.now() });
+  private mark(x: number, y: number, color = 0x3ed0c8): void {
+    this.markers.push({ x, y, at: performance.now(), color });
     this.audio.play('ui.move_marker');
   }
 
@@ -1810,14 +2066,23 @@ class Game {
   }
 
   private async fullscreen(): Promise<void> {
+    if (document.fullscreenElement) {
+      await document.exitFullscreen();
+      return;
+    }
     const node = this.root as HTMLElement & { requestFullscreen?: () => Promise<void> };
     await node.requestFullscreen?.();
-    const keyboard = (navigator as Navigator & { keyboard?: { lock?: () => Promise<void> } }).keyboard;
-    try {
-      await keyboard?.lock?.();
-    } catch {
-      /* some browsers refuse the lock outside a gesture they like */
+  }
+
+  /** Screen rectangles for the click areas. They follow the camera and the UI scale. */
+  private drawClickDebug(): void {
+    const g = new Graphics();
+    for (const entity of this.world.entities) {
+      if (!this.visibleEntity(entity) || (entity.dead && entity.kind !== 'stake')) continue;
+      const rect = this.hitRect(entity);
+      g.rect(rect.x - this.hud.position.x, rect.y - this.hud.position.y, rect.w, rect.h).stroke({ width: 1, color: 0xe8b030, alpha: 0.8 });
     }
+    this.hud.addChild(g);
   }
 }
 
@@ -1873,7 +2138,7 @@ function text(value: string, x: number, y: number, size: number, color: number, 
 function readUiScale(): number {
   const raw = localStorage.getItem('lantern-line-ui-scale');
   if (raw === '1' || raw === '1.25' || raw === '1.5') return Number(raw);
-  return 1.25;
+  return 1;
 }
 
 function formatClock(seconds: number): string {
@@ -1911,11 +2176,38 @@ function unique<T>(items: T[]): T[] {
   return [...new Set(items)];
 }
 
-function priority(entity: Entity): number {
-  if (entity.kind === 'carbine' || entity.kind === 'burr') return 3;
-  if (entity.kind === 'rigger') return 2;
-  if (entity.kind === 'stake') return 1;
-  return 0;
+/** Pulls the end tile onto the nearest of the eight grid directions. */
+function snapEnd(from: { x: number; y: number }, to: { x: number; y: number }): { x: number; y: number } {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  if (dx === 0 && dy === 0) return { ...from };
+  const steps = Math.max(Math.abs(dx), Math.abs(dy));
+  const ang = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
+  return { x: from.x + Math.round(Math.cos(ang) * steps), y: from.y + Math.round(Math.sin(ang) * steps) };
+}
+
+function wrapText(value: string, width: number, font: number): string[] {
+  const max = Math.max(8, Math.floor(width / (font * 0.55)));
+  const words = value.split(' ');
+  const lines: string[] = [];
+  let line = '';
+  for (const word of words) {
+    const next = line ? `${line} ${word}` : word;
+    if (next.length > max && line) {
+      lines.push(line);
+      line = word;
+    } else line = next;
+  }
+  if (line) lines.push(line);
+  return lines.length > 0 ? lines : [''];
+}
+
+let alphaCanvas: HTMLCanvasElement | null = null;
+function pickCanvas(): HTMLCanvasElement {
+  if (!alphaCanvas) alphaCanvas = document.createElement('canvas');
+  alphaCanvas.width = 1;
+  alphaCanvas.height = 1;
+  return alphaCanvas;
 }
 
 function spriteId(entity: Entity): string {

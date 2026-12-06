@@ -1,6 +1,6 @@
 // Checks the three playtest fixes: rally marker, group clump, and keeping a selection.
 import { describe, expect, it } from 'vitest';
-import { keptIfEmpty } from '../src/input/selection';
+import { clearedIfEmpty } from '../src/input/selection';
 import { loadGameData } from '../src/sim/data';
 import { runTicks } from '../src/sim/settle';
 import { World } from '../src/sim/world';
@@ -64,10 +64,9 @@ describe('group move clump', () => {
 });
 
 describe('empty ground selection', () => {
-  it('keeps the selection on an empty click and an empty drag', () => {
+  it('clears the selection on an empty click and an empty drag', () => {
     const selected = [4, 8, 9];
-    expect(keptIfEmpty(selected, [])).toEqual([4, 8, 9]);
-    expect(keptIfEmpty(selected, [])).not.toBe(selected);
-    expect(keptIfEmpty(selected, [2])).toBeNull();
+    expect(clearedIfEmpty(selected, [])).toEqual([]);
+    expect(clearedIfEmpty(selected, [2])).toBeNull();
   });
 });

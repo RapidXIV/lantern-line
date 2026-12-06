@@ -21,12 +21,12 @@
     "carbine": ["move", "stop", "hold", "attack", "patrol"],
     "gaff": ["move", "stop", "hold", "attack", "patrol", "brace"],
     "stake": ["train-rigger", "flare", "rally", "cancel"],
-    "yard": ["train-gaff", "cancel"],
-    "range": ["train-carbine", "cancel"],
-    "sconce": ["upgrade-hail", "upgrade-lens", "upgrade-pitch", "cancel"],
-    "wattle": ["build-gate", "cancel"],
-    "gate": ["lock-gate", "cancel"],
-    "billet": ["cancel"]
+    "yard": ["train-gaff", "demolish", "cancel"],
+    "range": ["train-carbine", "demolish", "cancel"],
+    "sconce": ["upgrade-hail", "upgrade-lens", "upgrade-pitch", "demolish", "cancel"],
+    "wattle": ["build-gate", "demolish", "cancel"],
+    "gate": ["lock-gate", "demolish", "cancel"],
+    "billet": ["demolish", "cancel"]
   },
   "commands": [
     {
@@ -112,7 +112,7 @@
     {
       "id": "train-carbine",
       "label": "Carbine",
-      "description": "Train a Carbine at the Stake.",
+      "description": "Train a Carbine at the Range.",
       "slot": 2,
       "defaults": {
         "mnemonic": [{ "match": "char", "key": "c" }],
@@ -286,9 +286,9 @@
       }
     },
     {
-      "id": "select-carbines",
-      "label": "Select Carbines",
-      "description": "Select every Carbine.",
+      "id": "select-army",
+      "label": "Select army",
+      "description": "Select every Gaff and Carbine on the map. F2.",
       "global": true,
       "defaults": {
         "mnemonic": [{ "match": "code", "key": "F2" }],
@@ -492,7 +492,7 @@
     {
       "id": "build-wattle",
       "label": "Wattle",
-      "description": "Drag a Wattle line. Sedge is spent as each piece is placed.",
+      "description": "Click the start, then the end. The line snaps to the grid and shows its cost.",
       "slot": 11,
       "defaults": {
         "mnemonic": [{ "match": "char", "key": "w" }],
@@ -587,6 +587,16 @@
       "defaults": {
         "mnemonic": [{ "match": "char", "key": "p" }],
         "grid": [{ "match": "code", "key": "KeyE" }]
+      }
+    },
+    {
+      "id": "demolish",
+      "label": "Demolish",
+      "description": "Remove this building. Press again within 2 seconds to confirm. Under construction this cancels and refunds part of the cost.",
+      "slot": 5,
+      "defaults": {
+        "mnemonic": [{ "match": "code", "key": "Delete" }],
+        "grid": [{ "match": "code", "key": "KeyT" }]
       }
     },
     {

@@ -16,6 +16,7 @@ export function settlePaths(world: World): void {
       job.gy,
       job.radius,
       { x: job.ex, y: job.ey },
+      world.moveCost,
     );
     world.submitPath(job.id, path);
   }

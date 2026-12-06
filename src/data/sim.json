@@ -8,5 +8,12 @@
   "formationCompactRadius": 4,
   "groupSlotSpacing": 0.62,
   "clumpSpacing": 1.2,
-  "rallyPulseSeconds": 1
+  "rallyPulseSeconds": 1,
+  "stuckSeconds": 1.5,
+  "whiffExtra": 0.25,
+  "demolishConfirmSeconds": 2,
+  "constructRefund": 0.75,
+  "finishedRefund": 0,
+  "defaultMoveCost": 1,
+  "structureWindup": 3
 }

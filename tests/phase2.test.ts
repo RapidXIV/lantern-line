@@ -243,7 +243,7 @@ function fightPack(full: boolean): { holds: boolean; ticks: number; losses: numb
   for (let i = 0; i < 3; i++) bugs.push(world.spawn('quill', 'bug', 13, 44 + i * 2));
   for (let i = 0; i < 3; i++) bugs.push(world.spawn('burr', 'bug', 18, 45 + i * 2));
   let ticks = 0;
-  for (; ticks < 2800; ticks++) {
+  for (; ticks < 2016; ticks++) {
     world.tick();
     settlePaths(world);
     const stakeDead = world.stake?.dead === true;

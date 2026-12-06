@@ -78,7 +78,7 @@ This checks the code for style problems. Passing means the command ends with no 
 npm run lint
 ```
 
-This checks the keyboard table. Passing prints `Key bindings OK (80 commands).`
+This checks the keyboard table. Passing prints `Key bindings OK (81 commands).`
 
 ```
 npm run lint:keys
@@ -165,7 +165,7 @@ Start the server, open [http://localhost:5173/](http://localhost:5173/), and cli
 
 **Phase 2 — you should be able to:**
 
-- Phase 1 still feels the same. The camera and movement are unchanged. A group Move or Patrol arrives in a loose clump (centers about 1.2 times the two units' widths apart). Clicking empty ground keeps the selection. The Stake rally marker and dashed line show only while the Stake is selected, and the marker pulses for 1 second (two beats) when you set it.
+- Phase 1 still feels the same. The camera and movement are unchanged. A group Move or Patrol arrives in a loose clump (centers about 1.2 times the two units' widths apart). Clicking empty ground clears the selection. Esc never does. F2 selects every Gaff and Carbine. The rally line and flag show while that building is selected, and the Stake's flag pulses for 1 second (two beats) when you set it.
 - Kite Burrs with Carbines in open ground by alternating right-click (move) and A (attack). Stepping back between shots should feel better than attack-move: the Carbines take less damage.
 - The match starts at 6/12 supply. Train until you hit the cap, build a Billet, and watch supply go to 20.
 - Build a Yard, then train Gaffs. Build a Range, then train Carbines. The Stake no longer trains Carbines. Select a Gaff and press B to Brace.
@@ -187,11 +187,11 @@ http://localhost:5173/?match1080=1
 
 2. **Camera.** Rest the pointer on a screen edge and the view slides that way. The arrow keys do the same. Hold the middle mouse button and drag to pan. The wheel zooms. Backspace jumps back to the Stake. Move the view, hold Alt, and press F5 to save it. Move away, then press F5 to return. F6, F7, and F8 are three more saved views. Ctrl+F5 also saves, but some browsers reload the page on that chord; use Alt+F5 if that happens.
 
-3. **Selection.** Click one Rigger. A ring appears, and the command card shows at the bottom right. Drag a box around several Riggers. Shift-click adds one. Ctrl-click adds or removes one. Double-click a Rigger to select every Rigger on screen. With them selected, press Ctrl+1. Click the Stake, then press 1 to get the Riggers back, and press 1 once more quickly to center the camera. Alt+1 stores a group the same way. Use Alt if the browser steals Ctrl plus a number. A plain click on empty ground keeps the selection. An empty drag box keeps it too.
+3. **Selection.** Click one Rigger. A ring appears, and the command card shows at the bottom right. Drag a box around several Riggers. Shift-click adds one. Ctrl-click adds or removes one. Double-click a Rigger to select every Rigger on screen. With them selected, press Ctrl+1. Click the Stake, then press 1 to get the Riggers back, and press 1 once more quickly to center the camera. Alt+1 stores a group the same way. Use Alt if the browser steals Ctrl plus a number. A plain click on empty ground clears the selection. An empty drag box clears it too. Esc does not. F2 selects every Gaff and Carbine on the map. Click a portrait in the selection panel to keep only that unit. Ctrl-click a portrait to keep that type. Shift-click a portrait to drop that unit.
 
 4. **Mining.** Double-click a Rigger so all six are selected. Right-click a gray Sinter seam. They walk over, mine, and carry Sinter back to the Stake on their own. The Sinter number on the top bar keeps climbing, on the order of 355 per minute. Right-click a Sedge thicket the same way. That banks Sedge. The pointer changes to a grab hand over either node while Riggers are selected.
 
-5. **Training and rally.** Click the Stake. Press R. Sinter drops by 50 and an R appears in the queue. Press Escape. The Sinter comes back. Hold Shift and press R to queue up to 5, stopping early if you cannot pay. Gaffs and Carbines are not trained at the Stake. Select a Rigger and press B (Build). Place a Billet (100 Sinter, adds supply), a Yard (150), then a Range (150). The Range button says Requires Yard until the Yard is finished, and a bar over the building shows the wait. You start with 200 Sinter, so mine more before the Yard and the Range will both fit. Select the finished Yard and press G for a Gaff. Select the finished Range and press C for a Carbine. Each costs 50 Sinter. With the Stake selected, press Y, then left-click the ground or a seam. New units go there. A seam makes new Riggers start mining. Press F10 and use UI size if the buttons feel small. It starts at 125%.
+5. **Training and rally.** Click the Stake. Press R. Sinter drops by 50 and an R appears in the queue. Press Escape. The Sinter comes back. Press R again to add another. The queue holds 5. Each press adds one unit to the selected building with the shortest queue. Gaffs and Carbines are not trained at the Stake. Select a Rigger and press B (Build). Place a Billet (100 Sinter, adds supply), a Yard (150), then a Range (150). The Range button says Requires Yard until the Yard is finished, and a bar over the building shows the wait. You start with 200 Sinter, so mine more before the Yard and the Range will both fit. Select the finished Yard and press G for a Gaff. Select the finished Range and press C for a Carbine. Each costs 50 Sinter. With a production building selected, right-click the ground or a seam to set its rally. New units walk there. A seam makes new Riggers start mining. Delete on one of your buildings (not the Stake) asks you to press again. Under construction that button says Cancel and refunds part of the cost. Press F10 and use UI size if the buttons feel small. It starts at 100%. Fullscreen is in that menu and on the top bar. Esc still leaves fullscreen.
 
 6. **Movement.** Select Carbines or Riggers. Right-click open ground and they walk there, routing around rocks. Hold Shift and right-click several spots. Those points stay marked while Shift is held, and the units visit them in order. Press S to stop. Press H to hold position.
 
@@ -203,7 +203,7 @@ http://localhost:5173/?match1080=1
 
 10. **Hotkeys.** Every command-card button shows its key in the corner. To change one key, open `src/data/commands.json` in Notepad. Find `"id": "move"`. Under `"mnemonic"`, change `"key": "m"` to `"key": "n"`. Save the file and reload the page. Select a Rigger: the Move button shows N, and N followed by a left-click orders a move. Change `"n"` back to `"m"`, save, and reload when you are done. B is the Build button, so do not use B for this try.
 
-11. **Automated checks.** In a second PowerShell window in this folder, run the test, lint, key-lint, and headless commands from section 6. Passing is 35 tests, a quiet lint, the line `Key bindings OK (80 commands).`, and one headless result line.
+11. **Automated checks.** In a second PowerShell window in this folder, run the test, lint, key-lint, and headless commands from section 6. Passing is a quiet lint, the line `Key bindings OK (81 commands).`, and one headless result line.
 
 12. **Sound.** Click the page once. Giving an order plays a short tick. Press Shift+F9. The corner overlay lists the latest sound names. Press F12, open Console, and set the filter to Verbose to see lines starting with `[sound]`. The project contains no real audio files.
 

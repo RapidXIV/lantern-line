@@ -45,6 +45,10 @@ export interface UnitDef {
   bonusStructure?: number;
   stopAtRange?: boolean;
   prefersHigh?: boolean;
+  /** Ticks of wind-up before the damage tick. The cooldown is measured damage to damage. */
+  windup?: number;
+  /** Ticks the unit stays planted after a shot. A move order cuts this short. */
+  backswing?: number;
 }
 
 export interface TrainDef {

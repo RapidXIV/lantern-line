@@ -155,6 +155,17 @@ export interface Entity {
   braceArmor: number;
   cargoKind: string;
   windup: number;
+  /** How many ticks the wind-up lasts. Read from the unit data. */
+  windupMax: number;
+  /** Ticks left standing after a shot. A move order sets this to 0. */
+  backswing: number;
+  backswingMax: number;
+  /** Ticks spent without moving while a goal is set. A repath clears it. */
+  stuck: number;
+  hasRally: boolean;
+  rallyX: number;
+  rallyY: number;
+  rallySeam: number;
   slowTicks: number;
   beamTime: number;
   beamId: number;
@@ -189,7 +200,8 @@ export type PlayerCommand =
   | { kind: 'order'; ids: number[]; order: Order }
   | { kind: 'train'; unit: string; count: number; buildingId?: number }
   | { kind: 'cancel'; index?: number; buildingId?: number }
-  | { kind: 'rally'; x: number; y: number; seamId: number }
+  | { kind: 'rally'; x: number; y: number; seamId: number; ids: number[] }
+  | { kind: 'demolish'; id: number }
   | { kind: 'build'; building: string; tiles: { x: number; y: number }[] }
   | { kind: 'upgrade'; id: number; path: string }
   | { kind: 'gate'; id: number }
@@ -219,6 +231,8 @@ export class World {
   readonly width: number;
   readonly height: number;
   readonly grid: Uint8Array;
+  /** Per-tile walk cost. Blocked tiles are still the grid. Terrain can raise a cost later. */
+  readonly moveCost: Float64Array;
   readonly elevation: Uint8Array;
   readonly fog: Uint8Array;
   readonly rockTiles: { x: number; y: number }[] = [];
@@ -289,6 +303,8 @@ export class World {
     this.width = data.map.width;
     this.height = data.map.height;
     this.grid = new Uint8Array(this.width * this.height);
+    this.moveCost = new Float64Array(this.width * this.height);
+    this.moveCost.fill(data.sim.defaultMoveCost);
     this.elevation = new Uint8Array(this.width * this.height);
     this.fog = new Uint8Array(this.width * this.height);
     this.sinter = data.resources.start;
@@ -455,6 +471,8 @@ export class World {
     e.damage = def.damage;
     e.range = def.range;
     e.attackInterval = def.cooldown;
+    e.windupMax = def.windup ?? 0;
+    e.backswingMax = def.backswing ?? 0;
     e.hitscan = def.weapon === 'hitscan';
     e.autoAcquire = def.autoAcquire;
     e.attacks = def.attacks;
@@ -565,6 +583,14 @@ export class World {
       braceArmor: 0,
       cargoKind: '',
       windup: 0,
+      windupMax: 0,
+      backswing: 0,
+      backswingMax: 0,
+      stuck: 0,
+      hasRally: false,
+      rallyX: x,
+      rallyY: y,
+      rallySeam: 0,
       slowTicks: 0,
       beamTime: 0,
       beamId: 0,
@@ -634,8 +660,23 @@ export class World {
     this.pending.push({ kind: 'cancel', index, buildingId: buildingId || undefined });
   }
 
-  issueRally(x: number, y: number, seamId = 0): void {
-    this.pending.push({ kind: 'rally', x, y, seamId });
+  issueRally(x: number, y: number, seamId = 0, buildingIds: number[] = []): void {
+    this.pending.push({ kind: 'rally', x, y, seamId, ids: buildingIds.slice() });
+  }
+
+  /** Remove one of your buildings. The Stake cannot be removed. */
+  issueDemolish(id: number): void {
+    this.pending.push({ kind: 'demolish', id });
+  }
+
+  /** True when that footprint is free and the building's requirement is met. */
+  canPlace(kind: string, tileX: number, tileY: number): boolean {
+    const def = this.data.structures[kind];
+    if (!def) return false;
+    if (def.requires === 'yard' && !this.hasReady('yard')) return false;
+    if (def.requires === 'stake' && (!this.stake || this.stake.dead)) return false;
+    if (this.sinter < def.costS || this.sedge < def.costD || this.naphtha < def.costN) return false;
+    return this.footClear(tileX, tileY, def.footprint[0], def.footprint[1]);
   }
 
   /** Sinter after pending trains and refunds, so the HUD can update the same frame. */
@@ -743,7 +784,8 @@ export class World {
         if (commit && accepted > 0 && !refused) this.notice = '';
       } else if (cmd.kind === 'cancel') {
         const host = cmd.buildingId ? this.index.get(cmd.buildingId) : undefined;
-        const bucket = host ? host.queue : queue;
+        // A preview must not remove the icon before the tick commits the refund.
+        const bucket = host ? (commit ? host.queue : host.queue.slice()) : queue;
         const index = cmd.index === undefined ? bucket.length - 1 : cmd.index;
         const item = bucket[index];
         if (!item) continue;
@@ -764,15 +806,9 @@ export class World {
     const economy: PlayerCommand[] = [];
     for (const cmd of batch) {
       if (cmd.kind === 'order') this.applyOrder(cmd.ids, cmd.order);
-      else if (cmd.kind === 'rally') {
-        const seam = cmd.seamId ? this.index.get(cmd.seamId) : undefined;
-        const onSeam = seam && seam.kind === 'seam' && !seam.dead;
-        this.rallyX = onSeam ? seam.x : cmd.x;
-        this.rallyY = onSeam ? seam.y : cmd.y;
-        this.rallySeam = onSeam ? seam.id : 0;
-        this.hasRally = true;
-        this.rallySetTick = this.tickCount + 1;
-      } else if (cmd.kind === 'build') this.buildAt(cmd.building, cmd.tiles);
+      else if (cmd.kind === 'rally') this.setRally(cmd.x, cmd.y, cmd.seamId, cmd.ids);
+      else if (cmd.kind === 'demolish') this.demolish(cmd.id);
+      else if (cmd.kind === 'build') this.buildAt(cmd.building, cmd.tiles);
       else if (cmd.kind === 'upgrade') this.upgradeSconce(cmd.id, cmd.path);
       else if (cmd.kind === 'gate') this.convertGate(cmd.id);
       else if (cmd.kind === 'lock') this.toggleLock(cmd.id);
@@ -853,20 +889,20 @@ export class World {
     return Math.hypot(a.x - b.x, a.y - b.y) <= 1.5;
   }
 
-  /** Slide the current goal by the same amount as the click. Keeps the path and the speed. */
+  /** A nearby click keeps the path and only moves the end point. Speed is left alone. */
   private shiftDestination(u: Entity, order: Order): void {
     const prev = u.orders[0];
     const dx = order.x - prev.x;
     const dy = order.y - prev.y;
     u.windup = 0;
+    u.backswing = 0;
     u.goalX += dx;
     u.goalY += dy;
-    if (u.path) {
-      for (const point of u.path) {
-        point.x += dx;
-        point.y += dy;
-      }
-    } else u.pathToken = -1;
+    if (u.path && u.path.length > 0) {
+      const last = u.path[u.path.length - 1];
+      last.x += dx;
+      last.y += dy;
+    }
     u.orders = [{ ...order, slotX: (prev.slotX ?? prev.x) + dx, slotY: (prev.slotY ?? prev.y) + dy, queue: false }];
   }
 
@@ -998,6 +1034,7 @@ export class World {
     u.phase = 0;
     if (order.type === 'move' || order.type === 'attackMove' || order.type === 'patrol' || order.type === 'gather' || order.type === 'return' || order.type === 'repair') {
       u.windup = 0;
+      u.backswing = 0;
       u.braced = false;
       u.braceLeft = 0;
       u.armor = u.baseArmor;
@@ -1058,7 +1095,7 @@ export class World {
   }
 
   private setGoal(u: Entity, x: number, y: number): void {
-    const spot = this.nudge(x, y, u.radius);
+    const spot = this.nudge(x, y, u.radius, u.x, u.y);
     u.goalX = spot.x;
     u.goalY = spot.y;
     u.hasGoal = true;
@@ -1157,17 +1194,22 @@ export class World {
     const spot = this.spawnPoint(this.data.units[item.unit]?.radius ?? 0.3, origin);
     const unit = this.spawnUnit(item.unit, 'player', spot.x, spot.y, false);
     this.sound('ui.train_complete', unit.x, unit.y);
-    if (this.hasRally && item.unit === 'rigger' && this.rallySeam) {
-      const seam = this.index.get(this.rallySeam);
-      if (seam && !seam.dead && seam.seamAmount > 0) {
+    const rally = origin?.hasRally
+      ? { x: origin.rallyX, y: origin.rallyY, seam: origin.rallySeam }
+      : this.hasRally
+        ? { x: this.rallyX, y: this.rallyY, seam: this.rallySeam }
+        : null;
+    if (rally && item.unit === 'rigger' && rally.seam) {
+      const seam = this.index.get(rally.seam);
+      if (seam && !seam.dead && (seam.kind === 'seam' || seam.kind === 'thicket') && seam.seamAmount > 0) {
         const order: Order = { type: 'gather', x: seam.x, y: seam.y, targetId: 0, seamId: seam.id };
         unit.orders = [order];
         this.startOrder(unit, order);
         return;
       }
     }
-    if (this.hasRally) {
-      const order: Order = { type: 'move', x: this.rallyX, y: this.rallyY, targetId: 0, seamId: 0 };
+    if (rally) {
+      const order: Order = { type: 'move', x: rally.x, y: rally.y, targetId: 0, seamId: 0 };
       unit.orders = [order];
       this.startOrder(unit, order);
     }
@@ -1248,19 +1290,18 @@ export class World {
         this.orderBreach(u);
         continue;
       }
+      const defendersLeft = this.entities.some((e) => !e.dead && e.team === 'player' && e.kind !== 'stake');
       if (inWeaponRange(u.x, u.y, u.radius, stake.x, stake.y, stake.radius, u.range) && this.sees(u, stake)) {
         u.targetId = stake.id;
         u.hasGoal = false;
         u.vx = 0;
         u.vy = 0;
-      } else if (u.prefersHigh && u.hasGoal && this.elevationAt(u.goalX, u.goalY) > 0) {
-        // Stay on the plateau tile already chosen.
-      } else if (!u.hasGoal || Math.hypot(u.goalX - stake.x, u.goalY - stake.y) > stake.radius + 2) {
-        const high = u.prefersHigh ? this.nearbyPlateau(u) : null;
+      } else if (!defendersLeft || !u.hasGoal || Math.hypot(u.goalX - stake.x, u.goalY - stake.y) > stake.radius + 2) {
+        const high = defendersLeft && u.prefersHigh ? this.nearbyPlateau(u) : null;
         if (high) this.setGoal(u, high.x, high.y);
         else {
           const c = this.strikePoint(u, stake);
-          this.setGoal(u, c.x, c.y);
+          if (!u.hasGoal || Math.hypot(u.goalX - c.x, u.goalY - c.y) > 0.8) this.setGoal(u, c.x, c.y);
         }
       }
     }
@@ -1515,35 +1556,38 @@ export class World {
   }
 
   private updateCombat(): void {
-    const windup = Math.max(1, Math.round(this.data.phase2.windupSeconds * this.data.sim.tickHz));
     for (const u of this.entities) {
       if (u.dead || !u.attacks || !u.operational) continue;
       if (u.cooldown > 0) u.cooldown--;
+      if (u.backswing > 0) {
+        u.backswing--;
+        u.wantsStop = true;
+      }
       if (u.job === 'mining' || u.job === 'dropping' || u.job === 'waiting') continue;
       if (u.weapon === 'beam') {
         this.updateBeam(u);
         continue;
       }
       const target = this.combatTarget(u);
-      if (!target || !this.sees(u, target)) {
-        u.windup = 0;
+      if (u.windup > 0) {
+        const alive = target && !target.dead && this.sees(u, target);
+        if (!alive) {
+          // The target died or slipped out of sight. The swing is cancelled and no cooldown is spent.
+          u.windup = 0;
+          continue;
+        }
+        u.wantsStop = true;
+        u.windup--;
+        if (u.windup <= 0) this.commitShot(u, target);
         continue;
       }
+      if (!target || !this.sees(u, target)) continue;
       const reached = inWeaponRange(u.x, u.y, u.radius, target.x, target.y, target.radius, u.range);
       const order = u.orders[0];
       const chasing = u.team === 'bug' || u.structure || order?.type === 'attack' || u.attackMove || u.hold || u.braced;
       if (reached && chasing) u.wantsStop = true;
-      if (u.windup > 0) {
-        if (!reached) {
-          u.windup = 0;
-        } else {
-          u.windup--;
-          if (u.windup <= 0) this.commitShot(u, target);
-        }
-        continue;
-      }
-      if (!reached || u.cooldown > 0) {
-        if (!reached && !u.structure && u.team !== 'bug' && (order?.type === 'attack' || u.attackMove) && !u.hold && !u.stopAtRange) {
+      if (!reached) {
+        if (!u.structure && u.team !== 'bug' && (order?.type === 'attack' || u.attackMove) && !u.hold && !u.stopAtRange) {
           const c = this.strikePoint(u, target);
           if (!u.hasGoal || Math.hypot(c.x - u.goalX, c.y - u.goalY) > 1) this.setGoal(u, c.x, c.y);
         }
@@ -1556,7 +1600,11 @@ export class World {
         }
         continue;
       }
-      u.windup = windup;
+      // The next swing starts in the last wind-up ticks of the cooldown, so damage lands on the cooldown.
+      const wind = Math.max(0, u.windupMax);
+      if (u.cooldown > wind) continue;
+      if (wind <= 0) this.commitShot(u, target);
+      else u.windup = u.cooldown > 0 ? u.cooldown : wind;
     }
   }
 
@@ -1568,24 +1616,28 @@ export class World {
         this.events.push({ kind: 'alert', id: 'alert.naphtha', x: u.x, y: u.y, text: this.data.strings.outOfNaphtha, fx: 0, fy: 0, tx: 0, ty: 0 });
       }
     }
-    this.applyHit(u, target, u.damage);
-    if (u.cleave > 0) {
+    const melee = u.weapon === 'melee' || u.weapon === 'crush';
+    const reach = u.range + this.data.sim.whiffExtra;
+    const landed = !melee || inWeaponRange(u.x, u.y, u.radius, target.x, target.y, target.radius, reach);
+    if (landed) this.applyHit(u, target, u.damage);
+    if (landed && u.cleave > 0) {
       for (const other of this.entities) {
         if (other === target || other.dead || other.team === u.team || other.team === 'neutral') continue;
         if (Math.hypot(other.x - target.x, other.y - target.y) <= u.cleaveRadius) this.applyHit(u, other, u.damage * u.cleave);
       }
     }
-    if (u.weapon === 'fire' && u.poolRadius > 0) {
+    if (landed && u.weapon === 'fire' && u.poolRadius > 0) {
       this.pools.push({ x: target.x, y: target.y, r: u.poolRadius, dps: u.poolDps, slow: u.poolSlow, ticks: u.poolTicks });
     }
     u.cooldown = u.attackInterval;
+    u.backswing = u.backswingMax;
     u.attackTick = this.tickCount;
-    if (u.weapon === 'hitscan' || u.kind === 'carbine') {
+    if (landed && (u.weapon === 'hitscan' || u.kind === 'carbine')) {
       this.sound('weapon.carbine.fire', u.x, u.y);
       this.events.push({ kind: 'tracer', id: 'weapon.carbine.fire', x: u.x, y: u.y, text: '', fx: u.x, fy: u.y, tx: target.x, ty: target.y });
       this.sound('weapon.carbine.impact', target.x, target.y);
     }
-    if (target.kind === 'stake') this.sound('env.stake.attacked', target.x, target.y);
+    if (landed && target.kind === 'stake') this.sound('env.stake.attacked', target.x, target.y);
   }
 
   private applyHit(u: Entity, target: Entity, damage: number): void {
@@ -1693,14 +1745,18 @@ export class World {
         ty = mouth.y;
       }
       const goalDist = Math.hypot(u.goalX - u.x, u.goalY - u.y);
-      const direct = !u.path || u.path.length === 0 || segmentClear(this.grid, this.width, this.height, u.x, u.y, u.goalX, u.goalY, Math.max(0.05, u.radius * 0.85));
-      if (!direct && u.path && u.path.length > 0) {
+      const clear = segmentClear(this.grid, this.width, this.height, u.x, u.y, u.goalX, u.goalY, Math.max(0.05, u.radius * 0.85));
+      if (!clear && u.path && u.path.length > 0) {
         while (u.pathIndex < u.path.length - 1 && Math.hypot(u.path[u.pathIndex].x - u.x, u.path[u.pathIndex].y - u.y) < 0.2) {
           u.pathIndex++;
         }
         const wp = u.path[Math.min(u.pathIndex, u.path.length - 1)];
         tx = wp.x;
         ty = wp.y;
+      } else if (!clear && Math.hypot(u.vx, u.vy) > 0.05) {
+        // The new path is not back yet. Keep the current heading instead of turning into the obstacle.
+        tx = u.x + u.vx;
+        ty = u.y + u.vy;
       }
       const dx = tx - u.x;
       const dy = ty - u.y;
@@ -1732,7 +1788,23 @@ export class World {
       u.vx = stepped.x;
       u.vy = stepped.y;
       this.integrate(u, hz);
+      this.noteProgress(u);
     }
+  }
+
+  /** A unit that is not getting anywhere asks for a fresh path. */
+  private noteProgress(u: Entity): void {
+    if (!u.hasGoal || u.hold || u.braced || u.job === 'mining' || u.job === 'dropping' || u.job === 'waiting') {
+      u.stuck = 0;
+      return;
+    }
+    const moved = Math.hypot(u.x - u.prevX, u.y - u.prevY);
+    if (moved < 0.02) u.stuck++;
+    else u.stuck = 0;
+    const limit = Math.max(1, Math.round(this.data.sim.stuckSeconds * this.data.sim.tickHz));
+    if (u.stuck < limit) return;
+    u.stuck = 0;
+    this.setGoal(u, u.goalX, u.goalY);
   }
 
   /** True while a group move is still on its way. Spacing waits until the unit arrives. */
@@ -2050,18 +2122,19 @@ export class World {
     let x = target.x + dx * dist;
     let y = target.y + dy * dist;
     if (circleBlocked(this.grid, this.width, this.height, x, y, selfR * 0.8)) {
-      const nudged = this.nudge(x, y, selfR);
+      const nudged = this.nudge(x, y, selfR, fromX, fromY);
       x = nudged.x;
       y = nudged.y;
     }
     return { x, y };
   }
 
-  private nudge(x: number, y: number, radius: number): { x: number; y: number } {
+  private nudge(x: number, y: number, radius: number, biasX = x, biasY = y): { x: number; y: number } {
     if (!circleBlocked(this.grid, this.width, this.height, x, y, radius)) return { x, y };
+    const bias = Math.atan2(biasY - y, biasX - x);
     for (let r = 0.35; r <= 3.2; r += 0.35) {
       for (let step = 0; step < 10; step++) {
-        const ang = (step / 10) * Math.PI * 2;
+        const ang = bias + (step / 10) * Math.PI * 2;
         const nx = x + Math.cos(ang) * r;
         const ny = y + Math.sin(ang) * r;
         if (!circleBlocked(this.grid, this.width, this.height, nx, ny, radius)) return { x: nx, y: ny };
@@ -2190,14 +2263,45 @@ export class World {
     return this.data.strings.requiresYard;
   }
 
+  /** Only the Stake's own list. A Carbine or Gaff never falls back onto the Stake. */
   private findTrain(unit: string): TrainDef | undefined {
-    const onStake = this.data.stake.trains.find((entry) => entry.unit === unit);
-    if (onStake) return onStake;
-    for (const structure of Object.values(this.data.structures)) {
-      const train = structure.trains?.find((entry) => entry.unit === unit);
-      if (train) return train;
+    return this.data.stake.trains.find((entry) => entry.unit === unit);
+  }
+
+  /** Rally for the selected production buildings. An empty list still sets the Stake rally. */
+  private setRally(x: number, y: number, seamId: number, ids: number[]): void {
+    const seam = seamId ? this.index.get(seamId) : undefined;
+    const node = seam && !seam.dead && (seam.kind === 'seam' || seam.kind === 'thicket') ? seam : undefined;
+    const hosts = ids.length > 0 ? ids.map((id) => this.index.get(id)).filter((e): e is Entity => !!e && !e.dead) : [];
+    if (hosts.length === 0 && this.stake) hosts.push(this.stake);
+    for (const host of hosts) {
+      host.hasRally = true;
+      host.rallyX = node ? node.x : x;
+      host.rallyY = node ? node.y : y;
+      host.rallySeam = node ? node.id : 0;
+      if (host.kind === 'stake') {
+        this.rallyX = host.rallyX;
+        this.rallyY = host.rallyY;
+        this.rallySeam = host.rallySeam;
+        this.hasRally = true;
+        this.rallySetTick = this.tickCount + 1;
+      }
     }
-    return undefined;
+  }
+
+  /** Under construction refunds part of the cost. A finished building refunds nothing. The Stake stays. */
+  private demolish(id: number): void {
+    const entity = this.index.get(id);
+    if (!entity || entity.dead || entity.kind === 'stake' || !entity.structure || entity.team !== 'player') return;
+    const building = entity.constructLeft > 0;
+    const ratio = building ? this.data.sim.constructRefund : this.data.sim.finishedRefund;
+    this.sinter += entity.costS * ratio;
+    this.sedge += entity.costD * ratio;
+    this.naphtha += entity.costN * ratio;
+    for (const item of entity.queue) this.sinter += item.cost;
+    entity.queue = [];
+    this.paintFoot(entity, false);
+    this.kill(entity);
   }
 
   private trainOn(host: Entity, unit: string): TrainDef | undefined {
@@ -2286,6 +2390,8 @@ export class World {
       entity.hitscan = def.weapon === 'hitscan' || def.weapon === 'kinetic';
       entity.autoAcquire = true;
       entity.targeting = 'nearest';
+      entity.windupMax = this.data.sim.structureWindup;
+      entity.backswingMax = 0;
     }
     this.paintFoot(entity, true);
     this.entities.push(entity);

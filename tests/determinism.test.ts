@@ -12,7 +12,7 @@ function scripted(seed: number): string {
     if (tick === 5 && seam) {
       world.issueOrder(riggers, { type: 'gather', x: seam.x, y: seam.y, targetId: 0, seamId: seam.id });
     }
-    if (tick === 800) world.issueTrain('carbine', 1);
+    if (tick === 800) world.issueTrain('rigger', 1);
     if (tick === 2000) {
       world.issueOrder(riggers.slice(0, 2), { type: 'move', x: 40, y: 40, targetId: 0, seamId: 0 });
     }
