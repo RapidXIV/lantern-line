@@ -2,6 +2,7 @@
 import os
 from PIL import Image
 from palette_b import PALETTE_B, rgb
+from palette_b_enemy_v2 import PALETTE_CHECK, bug_keys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 DIRS = ["s", "se", "e", "ne", "n"]
@@ -18,8 +19,11 @@ CH = {'K':"#141A2E",'k':"#26345A",'S':"#3E5C8A",'M':"#6688B8",'L':"#9CC0E0",'R':
       'X':"#FFA850",'Y':"#FF5A1E",
       # Sinter (slag) keys usable on Charter sprites for carried chunks
       'g':"#7A3A1A",'h':"#A8743A",'c':"#D06A30",'r':"#C88050"}
-BUG = {'v':"#2A0C1A",'w':"#6A1838",'x':"#B03A5C",'y':"#E0607A",'z':"#FFA0B0",
-       'n':"#7A3A1A",'N':"#C88050",'X':"#FFA850",'Y':"#FF5A1E",'T':"#E6DCC4",'H':"#FF3A3A"}
+# Burr (wine/rose anchor, D76 unchanged). Fray/Scute/Quill use BUG_FRAY / flesh_ramps() in their builders.
+BUG = bug_keys("bug_burr")
+BUG_FRAY = bug_keys("bug_fray")
+BUG_SCUTE = bug_keys("bug_scute")
+BUG_QUILL = bug_keys("bug_quill")
 
 def blank(w, h): return Image.new("RGBA", (w, h), (0,0,0,0))
 
@@ -54,5 +58,5 @@ def check_palette(im):
         if c[3] == 0: continue
         assert c[3] == 255, "semi-transparent pixel"
         h = "#%02X%02X%02X" % c[:3]
-        if h not in PALETTE_B: bad.add(h)
+        if h not in PALETTE_CHECK: bad.add(h)
     assert not bad, f"off-palette: {bad}"
