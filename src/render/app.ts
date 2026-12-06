@@ -36,6 +36,7 @@ export async function startGame(root: HTMLElement): Promise<void> {
   const game = new Game(root, session.data, session.errors, {
     seed: Number(params.get('seed') ?? 1) || 1,
     dummies: Math.max(0, Number(params.get('dummies') ?? 0) || 0),
+    bench: Math.max(0, Number(params.get('bench') ?? 0) || 0),
     match1080: params.get('match1080') === '1' || base.view.match1080pView,
   });
   await game.init();
@@ -44,6 +45,7 @@ export async function startGame(root: HTMLElement): Promise<void> {
 interface Boot {
   seed: number;
   dummies: number;
+  bench: number;
   match1080: boolean;
 }
 
@@ -69,7 +71,8 @@ class Game {
   private selected: number[] = [];
   private activeKind: Entity['kind'] | null = null;
   private readonly groups: number[][] = Array.from({ length: 10 }, () => []);
-  private targeting: 'move' | 'attack' | 'gather' | 'patrol' | 'rally' | 'flare' | 'repair' | 'wattle' | 'build' | null = null;
+  private targeting: 'move' | 'attack' | 'gather' | 'patrol' | 'rally' | 'flare' | 'repair' | 'wattle' | 'build' | 'lamp' | null = null;
+  private economy = false;
   private buildId = '';
   /** First corner of a Wattle line. The second click places it. */
   private wattleFrom: { x: number; y: number } | null = null;
@@ -134,7 +137,8 @@ class Game {
     errors: string[],
     private readonly boot: Boot,
   ) {
-    this.world = new World(data, { seed: boot.seed, dummies: boot.dummies, enableSpawner: true });
+    this.world = new World(data, { seed: boot.seed, dummies: boot.dummies, bench: boot.bench, enableSpawner: boot.bench === 0 });
+    if (boot.bench > 0) this.debug = true;
     const stake = this.world.stake;
     this.camera = new Camera(data.view, this.world.width, this.world.height, stake?.x ?? 48, stake?.y ?? 48);
     this.audio = new AudioBus(data.sounds);
@@ -276,13 +280,14 @@ class Game {
     const jobs = this.world.takePathRequests();
     if (this.world.gridVersion !== this.gridVersion) {
       this.gridVersion = this.world.gridVersion;
-      this.worker?.postMessage({ type: 'grid', w: this.world.width, h: this.world.height, cells: this.world.grid.slice(), costs: this.world.moveCost.slice() });
+      this.worker?.postMessage({ type: 'grid', w: this.world.width, h: this.world.height, cells: this.world.grid.slice(), costs: this.world.moveCost.slice(), enemyCosts: this.world.enemyCost.slice() });
     }
     if (jobs.length === 0) return;
     if (this.worker && this.useWorker) this.worker.postMessage({ type: 'find', jobs });
     else {
       for (const job of jobs) {
-        this.world.submitPath(job.id, findPath(this.world.grid, this.world.width, this.world.height, job.sx, job.sy, job.gx, job.gy, job.radius, { x: job.ex, y: job.ey }, this.world.moveCost));
+        const costs = job.enemy ? this.world.enemyCost : this.world.moveCost;
+        this.world.submitPath(job.id, findPath(this.world.grid, this.world.width, this.world.height, job.sx, job.sy, job.gx, job.gy, job.radius, { x: job.ex, y: job.ey }, costs));
       }
     }
   }
@@ -444,12 +449,14 @@ class Game {
       if (frame.texture) {
         sprite.texture = frame.texture;
         sprite.anchor.set(metrics.pivot[0] / metrics.cell[0], metrics.pivot[1] / metrics.cell[1]);
-        sprite.scale.set(frame.flip ? -1 : 1, 1);
+        const stand = entity.kind === 'sighter' ? this.data.phase3.sighterScale : 1;
+        sprite.scale.set((frame.flip ? -1 : 1) * stand, stand);
         sprite.position.set(shown.x, shown.y);
-        sprite.visible = true;
+        sprite.visible = entity.kind !== 'lamp';
         sprite.alpha = entity.dead ? Math.max(0, 1 - (this.world.tickCount - entity.deathTick) / (this.world.data.sim.tickHz * 0.8)) : 1;
         const flashed = (this.flashes.get(entity.id) ?? 0) > now;
-        sprite.tint = flashed ? 0xe0484a : (this.pulses.get(entity.id) ?? 0) > now ? 0xc5f6f0 : 0xffffff;
+        const gold = entity.kind === 'sighter' ? 0xe7c36a : 0xffffff;
+        sprite.tint = flashed ? 0xe0484a : (this.pulses.get(entity.id) ?? 0) > now ? 0xc5f6f0 : gold;
       }
     }
     for (const [id, sprite] of this.sprites) {
@@ -472,8 +479,11 @@ class Game {
       return;
     }
     const world = this.camera.screenToWorld(this.pointer.x, this.pointer.y);
-    const tx = Math.floor(world.x);
-    const ty = Math.floor(world.y);
+    const rawX = Math.floor(world.x);
+    const rawY = Math.floor(world.y);
+    const snapped = this.world.snapTile(this.buildId, rawX, rawY);
+    const tx = snapped.x;
+    const ty = snapped.y;
     const def = this.data.structures[this.buildId];
     if (!def) {
       this.ghost.visible = false;
@@ -492,8 +502,9 @@ class Game {
       this.ghostNote = new Text({ text: '', style: { fill: 0xfff4c8, fontSize: 14 } });
       this.unitLayer.addChild(this.ghostNote);
     }
-    const bill = def.costS ? `${def.costS} ${this.data.strings.sinter}` : def.costD ? `${def.costD} ${this.data.strings.sedge}` : `${def.costN} ${this.data.strings.naphtha}`;
-    this.ghostNote.text = `${def.name}  ${bill}`;
+    const bits = [def.costS ? `${def.costS} ${this.data.strings.sinter}` : '', def.costN ? `${def.costN} ${this.data.strings.naphtha}` : '', def.costD ? `${def.costD} ${this.data.strings.sedge}` : ''].filter(Boolean);
+    const chip = this.buildId === 'cairn' ? 'Cairn · 300 S · 60 s · +6 supply · 6 seams, 1 vent in reach' : `${def.name}  ${bits.join('  ')}`;
+    this.ghostNote.text = chip;
     this.ghostNote.position.set(shown.x + 12, shown.y - 28);
     this.ghostNote.visible = true;
   }
@@ -506,11 +517,13 @@ class Game {
   }
 
   private picture(entity: Entity, id: string, anim: string, facing: string, time: number): { texture: Texture; flip: boolean } {
-    if (entity.kind === 'seam' || entity.kind === 'thicket') {
+    if (entity.kind === 'seam' || entity.kind === 'thicket' || entity.kind === 'vent' || entity.kind === 'hardpan' || entity.kind === 'rubble') {
       const ratio = entity.maxHp > 0 ? entity.seamAmount / entity.maxHp : 0;
-      const index = ratio <= 0 ? 3 : ratio <= 1 / 3 ? 2 : ratio <= 2 / 3 ? 1 : 0;
+      let index = ratio <= 0 ? 3 : ratio <= 1 / 3 ? 2 : ratio <= 2 / 3 ? 1 : 0;
+      if (entity.kind === 'vent' && entity.banking) index = 4;
       return this.library.sheet(id, 'states', index);
     }
+    if (entity.kind === 'sighter') return this.library.frame('carbine', anim, facing, time);
     if (entity.kind === 'wattle') return this.library.sheet(id, entity.hp <= entity.maxHp * 0.5 ? 'damaged' : 'autotile', this.wallMask(entity));
     if (entity.kind === 'gate') return this.library.sheet(id, 'states', entity.gateLocked ? 2 : entity.gateOpen ? 1 : 0);
     return this.library.frame(id, anim, facing, time);
@@ -555,13 +568,16 @@ class Game {
     const px = (screen: number) => screen / zoom;
     const selected = new Set(this.selected);
     const fadeTicks = this.world.data.sim.tickHz * this.world.data.sim.deathFadeSeconds;
+    const corpses = this.world.entities.filter((entity) => entity.dead && entity.team === 'bug').length;
+    const stainScale = corpses > this.data.phase3.stainShared ? 0 : corpses > this.data.phase3.stainFull ? 0.45 : 1;
     for (const entity of this.world.entities) {
+      if (stainScale === 0) break;
       if (!entity.dead || entity.kind === 'stake' || !this.visibleEntity(entity)) continue;
       const age = (this.world.tickCount - entity.deathTick) / fadeTicks;
       if (age >= 1) continue;
       const stain = this.displayEntity(entity, alpha);
       const blot = ellipseRadii(Math.max(0.28, entity.radius * 1.6));
-      g.ellipse(stain.x, stain.y, blot.a, blot.b).fill({ color: entity.team === 'bug' ? 0x3c1c2c : 0x12343a, alpha: 0.7 * (1 - age) });
+      g.ellipse(stain.x, stain.y, blot.a * stainScale, blot.b * stainScale).fill({ color: entity.team === 'bug' ? 0x3c1c2c : 0x12343a, alpha: 0.7 * (1 - age) });
     }
     for (const entity of this.world.entities) {
       if (!this.visibleEntity(entity) || entity.dead && entity.kind !== 'stake') continue;
@@ -602,6 +618,7 @@ class Game {
     this.drawFlares(g);
     this.drawRally(g, px);
     this.drawWattlePreview(g, px);
+    this.drawPhaseMarks(g, px);
     this.drawHover(g, px);
     if (this.targeting === 'attack') this.drawAttackCross(g);
     if (this.shift) this.drawQueues(g, px(2));
@@ -637,6 +654,47 @@ class Game {
   }
 
   /** Lamp-gold ring while a Flare is burning. */
+  /** Lamps, mortar rings, and Cairn site markers. Numbers come from the phase data. */
+  private drawPhaseMarks(g: Graphics, px: (screen: number) => number): void {
+    for (const lamp of this.world.entities) {
+      if (lamp.dead || lamp.kind !== 'lamp') continue;
+      const at = worldToIso(lamp.x, lamp.y);
+      g.moveTo(at.x, at.y - 14).lineTo(at.x + 6, at.y).lineTo(at.x, at.y + 8).lineTo(at.x - 6, at.y).fill({ color: 0xe7c36a });
+      g.moveTo(at.x, at.y).lineTo(at.x, at.y + 10).stroke({ width: px(2), color: 0x8a7040 });
+      if (this.selected.includes(lamp.id)) {
+        const ring = ellipseRadii(lamp.sight);
+        g.ellipse(at.x, at.y, ring.a, ring.b).stroke({ width: px(1), color: 0xe7c36a, alpha: 0.7 });
+      }
+    }
+    const mortars = this.selected.map((id) => this.world.byId(id)).filter((unit): unit is Entity => !!unit && unit.kind === 'mortar' && !unit.dead);
+    const shown = mortars.length > this.data.phase3.mortarRingLimit ? mortars.slice(0, this.data.phase3.mortarRingLimit) : mortars;
+    for (const mortar of shown) {
+      const at = worldToIso(mortar.x, mortar.y);
+      const ring = ellipseRadii(mortar.range);
+      const deployed = mortar.deployState === 'deployed';
+      g.ellipse(at.x, at.y, ring.a, ring.b).stroke({ width: px(1), color: 0xf4efe4, alpha: deployed ? 0.9 : 0.35 });
+      if (deployed) {
+        const dead = ellipseRadii(mortar.minRange);
+        g.ellipse(at.x, at.y, dead.a, dead.b).stroke({ width: px(1), color: 0xe8b030, alpha: 0.8 });
+      }
+    }
+    for (const impact of this.world.impacts) {
+      if (impact.until < this.world.tickCount) continue;
+      const at = worldToIso(impact.x, impact.y);
+      for (const radius of [this.data.phase3.splashNearTiles, this.data.phase3.splashMidTiles, this.data.phase3.splashFarTiles]) {
+        const ring = ellipseRadii(radius);
+        g.ellipse(at.x, at.y, ring.a, ring.b).stroke({ width: px(1), color: 0xe8b030, alpha: 0.6 });
+      }
+    }
+    const showSites = this.buildId === 'cairn' || this.economy;
+    if (!showSites) return;
+    for (const site of this.data.map.cairnSites ?? []) {
+      const at = worldToIso(site.x + 1.5, site.y + 1.5);
+      const ring = ellipseRadii(2.2);
+      g.ellipse(at.x, at.y, ring.a, ring.b).stroke({ width: px(2), color: 0xe7c36a, alpha: 0.85 });
+    }
+  }
+
   private drawFlares(g: Graphics): void {
     for (const flare of this.world.flares) {
       const shown = worldToIso(flare.x, flare.y);
@@ -820,22 +878,80 @@ class Game {
     this.hud.addChild(text(center, mid, barH / 2, plateFont, 0xf4efe4, 0.5, 0.5));
   }
 
-  /** Packs the four counters from the right and returns the empty space they leave. */
+  /** Five resource slots, from the right. Naphtha and Hardpan read as a dash until the first delivery. */
   private drawResources(cssW: number, barH: number, font: number, sinterColor: number): number {
-    const gap = Math.round(16 * this.layout.scale);
+    const gap = Math.round(8 * this.layout.scale);
+    const slotW = Math.round(112 * this.layout.scale);
+    const naphtha = this.world.naphthaSeen ? `${Math.floor(this.world.naphtha)}` : this.data.strings.dash;
+    const hardpan = this.world.hardpanSeen ? `${Math.floor(this.world.hardpan)}` : this.data.strings.dash;
+    const naphthaRate = this.world.naphthaSeen ? `+${Math.round(this.world.incomePerMinute('naphtha'))}/m` : this.data.strings.buildDerrick;
+    const hardpanRate = this.world.hardpanSeen ? `+${Math.round(this.world.incomePerMinute('hardpan'))}/m` : this.data.strings.sendHardpan;
     const items = [
-      { label: `${this.data.strings.sinter} ${Math.floor(this.world.previewSinter())}`, color: sinterColor },
-      { label: `${this.data.strings.sedge} ${Math.floor(this.world.sedge)}`, color: 0xf4efe4 },
-      { label: `${this.data.strings.naphtha} ${Math.floor(this.world.naphtha)}`, color: 0xf4efe4 },
-      { label: `${this.data.strings.supply} ${this.world.supplyUsed()}/${this.world.supplyCap()}`, color: 0xf4efe4 },
+      { id: 'sinter', label: this.data.strings.sinter, value: `${Math.floor(this.world.previewSinter())}`, line2: '', color: sinterColor },
+      { id: 'naphtha', label: this.data.strings.naphtha, value: naphtha, line2: naphthaRate, color: 0xe7c36a },
+      { id: 'sedge', label: this.data.strings.sedge, value: `${Math.floor(this.world.sedge)}`, line2: '', color: 0xf4efe4 },
+      { id: 'hardpan', label: this.data.strings.hardpan, value: hardpan, line2: hardpanRate, color: 0xd8d0c4 },
+      { id: 'supply', label: this.data.strings.supply, value: `${this.world.supplyUsed()}/${this.world.supplyCap()}`, line2: '', color: 0xf4efe4 },
     ];
     let x = cssW - this.layout.edge;
+    const narrow = cssW < 1400;
     for (let i = items.length - 1; i >= 0; i--) {
-      const width = items[i].label.length * font * 0.56;
-      this.hud.addChild(text(items[i].label, x, barH / 2, font, items[i].color, 1, 0.5));
-      x -= width + gap;
+      x -= slotW;
+      const item = items[i];
+      this.ui.push({ x, y: 4, w: slotW - gap, h: barH - 8, id: `slot-${item.id}` });
+      this.hud.addChild(text(`${item.label} ${item.value}`, x + slotW - gap, barH * 0.38, font, item.color, 1, 0.5));
+      if (item.line2 && !narrow) this.hud.addChild(text(item.line2, x + slotW - gap, barH * 0.72, Math.max(11, font - 2), 0xc8c0b4, 1, 0.5));
+      if (item.id === 'naphtha' && this.world.naphthaSeen) {
+        const bar = new Graphics();
+        bar.rect(x + 8, barH - 8, slotW - gap - 12, 3).fill({ color: 0x3a342c });
+        bar.rect(x + 8, barH - 8, (slotW - gap - 12) * this.ventFraction(), 3).fill({ color: 0xe7c36a });
+        this.hud.addChild(bar);
+      }
     }
+    this.drawBases(x - gap);
+    if (this.economy) this.drawEconomy(x);
+    this.drawFeed();
     return x;
+  }
+
+  private ventFraction(): number {
+    let left = 0;
+    let pool = 0;
+    for (const vent of this.world.entities) {
+      if (vent.dead || vent.kind !== 'vent' || !this.world.derrickOn(vent)) continue;
+      left += vent.seamAmount;
+      pool += vent.maxHp;
+    }
+    return pool > 0 ? Math.max(0, Math.min(1, left / pool)) : 0;
+  }
+
+  private drawBases(left: number): void {
+    const bases = this.world.bases();
+    bases.forEach((base, index) => {
+      const x = this.layout.edge + index * Math.round(36 * this.layout.scale);
+      const y = this.layout.top + 8;
+      this.ui.push({ x, y, w: 32, h: 32, id: `base-${base.id}` });
+      this.hud.addChild(text(base.kind === 'stake' ? 'S' : 'C', x + 16, y + 16, 14, 0xe7c36a, 0.5, 0.5));
+    });
+    void left;
+  }
+
+  private drawFeed(): void {
+    const lines = this.world.feed.slice(-6);
+    lines.forEach((line, index) => {
+      this.hud.addChild(text(line.text, this.layout.edge, this.layout.top + 48 + index * 16, 13, line.text.startsWith('!') ? 0xe0484a : 0xf4efe4, 0, 0));
+    });
+  }
+
+  private drawEconomy(left: number): void {
+    const rows = this.world.entities.filter((entity) => !entity.dead && (entity.kind === 'seam' || entity.kind === 'vent' || entity.kind === 'hardpan'));
+    const panel = new Graphics();
+    panel.roundRect(left - 280, this.layout.top + 8, 270, Math.min(280, 24 + rows.length * 16), 4).fill({ color: 0x16130f, alpha: 0.94 });
+    this.hud.addChild(panel);
+    rows.slice(0, 14).forEach((node, index) => {
+      const workers = this.world.entities.filter((unit) => !unit.dead && unit.seamId === node.id && unit.job !== 'none').length;
+      this.hud.addChild(text(`${node.name} ${Math.floor(node.seamAmount)}  ${workers}`, left - 268, this.layout.top + 20 + index * 16, 12, 0xf4efe4, 0, 0));
+    });
   }
 
   private drawMinimap(bottomY: number, bottom: number): void {
@@ -922,7 +1038,7 @@ class Game {
       y += small + 2;
       this.hud.addChild(text(`Armor ${entity.armor}`, x, y, small, 0xc9d4dc, 0, 0));
       y += small + 4;
-      statLines(entity, this.data, this.world.flareCharges).forEach((line) => {
+      statLines(entity, this.data, this.world).forEach((line) => {
         this.hud.addChild(text(line, x, y, small, 0xc9d4dc, 0, 0));
         y += small + 2;
       });
@@ -1046,6 +1162,14 @@ class Game {
       if (!afford) {
         const reasonSize = Math.max(8, Math.min(Math.round(button * 0.13), Math.floor((button - 8) / reason.length * 1.55)));
         this.hud.addChild(text(reason, x + button / 2, y + button * 0.55, reasonSize, 0xe03c38, 0.5, 0.5));
+      }
+      if (id === 'flare' && this.world.tickCount < this.world.flareReady) {
+        const total = this.data.sim.flareCooldownSeconds * this.data.sim.tickHz;
+        const left = this.world.flareReady - this.world.tickCount;
+        const wipe = new Graphics();
+        wipe.rect(x, y, button, button * Math.max(0, Math.min(1, left / total))).fill({ color: 0x0b0d12, alpha: 0.55 });
+        this.hud.addChild(wipe);
+        this.hud.addChild(text(`${Math.ceil(left / this.data.sim.tickHz)}s`, x + button / 2, y + button * 0.72, 12, 0xfff4c8, 0.5, 0.5));
       }
       this.ui.push({ x, y, w: button, h: button, id: `cmd-${id}`, command: id });
       if (hovered) {
@@ -1286,11 +1410,17 @@ class Game {
     else if (id === 'zoom-in') this.camera.zoomAt(this.pointer.x, this.pointer.y, 1);
     else if (id === 'zoom-out') this.camera.zoomAt(this.pointer.x, this.pointer.y, -1);
     else if (id === 'zoom-reset') this.camera.resetZoom();
-    else if (id === 'center-stake' && this.world.stake) this.camera.centerOn(this.world.stake.x, this.world.stake.y);
+    else if (id === 'center-stake') {
+      const base = this.world.nextBase();
+      if (base) this.camera.centerOn(base.x, base.y);
+    }
     else if (id === 'center-selection') this.centerSelection();
     else if (id === 'jump-alert' && this.world.hasAlert) this.camera.centerOn(this.world.lastAlertX, this.world.lastAlertY);
     else if (id === 'cycle-type') this.cycleType();
-    else if (id === 'idle-rigger') this.cycleIdle();
+    else if (id === 'idle-rigger') {
+      if (key.ctrl) this.selectIdle(true);
+      else this.cycleIdle();
+    }
     else if (id === 'idle-riggers-all') this.selectIdle(true);
     else if (id === 'select-army') this.selectArmy();
     else if (id === 'menu') this.menu = !this.menu;
@@ -1315,13 +1445,23 @@ class Game {
     else if (id === 'demolish') this.armDemolish();
     else if (id === 'train-rigger') this.train('rigger');
     else if (id === 'train-carbine') this.train('carbine');
+    else if (id === 'train-sighter') this.train('sighter');
+    else if (id === 'train-mortar') this.train('mortar');
     else if (id === 'train-gaff') this.train('gaff');
     else if (id === 'flare') this.targeting = 'flare';
+    else if (id === 'deploy') this.world.issueDeploy(this.selected);
+    else if (id === 'lamp') this.targeting = 'lamp';
+    else if (id === 'economy') this.economy = !this.economy;
+    else if (id === 'lock-all-gates') this.world.issueLockAll();
     else if (id === 'brace') this.world.issueBrace(this.selected);
     else if (id === 'build-billet') this.armBuild('billet');
     else if (id === 'build-yard') this.armBuild('yard');
     else if (id === 'build-range') this.armBuild('range');
     else if (id === 'build-sconce') this.armBuild('sconce');
+    else if (id === 'build-derrick') this.armBuild('derrick');
+    else if (id === 'build-cairn') this.armBuild('cairn');
+    else if (id === 'build-ledger') this.armBuild('ledger');
+    else if (id === 'build-pit') this.armBuild('pit');
     else if (id === 'build-wattle') {
       this.wattleFrom = null;
       this.targeting = 'wattle';
@@ -1465,9 +1605,16 @@ class Game {
   private onUi(rect: Rect, event: PointerEvent): void {
     this.audio.play('ui.button');
     if (rect.id === 'idle-chip') {
-      this.cycleIdle();
+      if (event.ctrlKey) this.selectIdle(true);
+      else this.cycleIdle();
       return;
     }
+    if (rect.id.startsWith('base-')) {
+      const base = this.world.byId(Number(rect.id.slice(5)));
+      if (base) this.camera.centerOn(base.x, base.y);
+      return;
+    }
+    if (rect.id.startsWith('slot-')) this.economy = true;
     if (rect.id.startsWith('pick-')) {
       this.portraitClick(Number(rect.id.slice(5)), event);
       return;
@@ -1563,6 +1710,9 @@ class Game {
     } else if (this.targeting === 'flare') {
       this.world.issueFlare(world.x, world.y);
       this.audio.play('ui.order_tick');
+    } else if (this.targeting === 'lamp') {
+      const sighter = this.selected.map((id) => this.world.byId(id)).find((unit) => unit && unit.kind === 'sighter');
+      if (sighter) this.world.issueLamp(sighter.id, world.x, world.y);
     } else if (this.targeting === 'repair' && hit) {
       this.orderUnits({ type: 'repair', x: hit.x, y: hit.y, targetId: hit.id, seamId: 0 }, queue);
     } else if (this.targeting === 'rally') {
@@ -1658,12 +1808,8 @@ class Game {
       const entity = this.world.byId(id);
       if (!entity || entity.dead || entity.team !== 'player') return false;
       if (entity.kind !== 'rigger' && entity.kind !== 'carbine' && entity.kind !== 'gaff' && entity.kind !== 'mortar' && entity.kind !== 'sighter') return false;
-      if (order.type === 'attack' && entity.kind === 'mortar') return false;
       return true;
     });
-    if (order.type === 'attack' && mortars) {
-      this.banner = { text: this.data.strings.mortarAuto, until: performance.now() + 1600 };
-    }
     if (ids.length === 0) {
       if (!(order.type === 'attack' && mortars)) this.audio.play('ui.error');
       return;
@@ -1680,8 +1826,17 @@ class Game {
     const unfinished = (kind: Entity['kind']) => this.world.entities.some((entity) => !entity.dead && entity.kind === kind && !entity.operational);
     if (id === 'build-yard' && (!this.world.stake || this.world.stake.dead)) return this.data.strings.requiresStake;
     if ((id === 'build-range' || id === 'build-sconce') && !ready('yard')) return this.data.strings.requiresYard;
+    if ((id === 'build-ledger' || id === 'build-pit') && !ready('range')) return this.data.strings.requiresRange;
+    if (id === 'build-pit' && ready('range') && !ready('derrick')) return this.data.strings.requiresDerrick;
+    if (id === 'upgrade-lens' && !ready('ledger')) return this.data.strings.requiresLedger;
+    if (id === 'upgrade-pitch' && !ready('pit')) return this.data.strings.requiresPit;
     if (id === 'train-gaff' && !ready('yard')) return unfinished('yard') ? this.data.strings.stillBuilding : this.data.strings.requiresYard;
-    if (id === 'train-carbine' && !ready('range')) return unfinished('range') ? this.data.strings.stillBuilding : this.data.strings.requiresRange;
+    if ((id === 'train-carbine' || id === 'train-sighter') && !ready('range')) return unfinished('range') ? this.data.strings.stillBuilding : this.data.strings.requiresRange;
+    if (id === 'train-mortar' && !ready('pit')) return unfinished('pit') ? this.data.strings.stillBuilding : this.data.strings.requiresPit;
+    if (id === 'lamp') {
+      const lamps = this.world.entities.filter((entity) => !entity.dead && entity.kind === 'lamp').length;
+      if (lamps >= this.data.phase3.lampMax) return this.data.strings.lampsFull;
+    }
     if (id.startsWith('upgrade-')) {
       const sconce = this.selected.map((sid) => this.world.byId(sid)).find((entity) => entity && entity.kind === 'sconce' && !entity.dead);
       if (sconce && sconce.constructLeft > 0) return this.data.strings.stillBuilding;
@@ -1700,7 +1855,7 @@ class Game {
   }
 
   private train(unit: string): void {
-    const hostKind = unit === 'gaff' ? 'yard' : unit === 'carbine' ? 'range' : 'stake';
+    const hostKind = unit === 'gaff' ? 'yard' : unit === 'carbine' || unit === 'sighter' ? 'range' : unit === 'mortar' ? 'pit' : 'stake';
     const chosen = this.selected
       .map((id) => this.world.byId(id))
       .filter((entity): entity is Entity => !!entity && !entity.dead && entity.kind === hostKind && entity.operational);
@@ -1709,7 +1864,7 @@ class Game {
       : this.world.entities.filter((entity) => !entity.dead && entity.kind === hostKind && entity.operational);
     if (pool.length === 0) {
       const pending = this.world.entities.some((entity) => !entity.dead && entity.kind === hostKind && !entity.operational);
-      const missing = hostKind === 'range' ? this.data.strings.requiresRange : hostKind === 'yard' ? this.data.strings.requiresYard : this.data.strings.requiresStake;
+      const missing = hostKind === 'range' ? this.data.strings.requiresRange : hostKind === 'yard' ? this.data.strings.requiresYard : hostKind === 'pit' ? this.data.strings.requiresPit : this.data.strings.requiresStake;
       this.banner = { text: pending ? this.data.strings.stillBuilding : missing, until: performance.now() + 2200 };
       return;
     }
@@ -2046,7 +2201,7 @@ class Game {
   private productionSelected(): Entity[] {
     return this.selected
       .map((id) => this.world.byId(id))
-      .filter((entity): entity is Entity => !!entity && !entity.dead && (entity.kind === 'stake' || entity.kind === 'yard' || entity.kind === 'range'));
+      .filter((entity): entity is Entity => !!entity && !entity.dead && (entity.kind === 'stake' || entity.kind === 'yard' || entity.kind === 'range' || entity.kind === 'pit'));
   }
 
   private armDemolish(): void {
@@ -2064,6 +2219,7 @@ class Game {
       return;
     }
     this.demolishArm = { id: building.id, until: now + this.data.sim.demolishConfirmSeconds * 1000 };
+    if (building.kind === 'cairn') this.banner = { text: this.data.strings.demolishCairn, until: now + 2200 };
   }
 
   private idleRiggers(): Entity[] {
@@ -2145,7 +2301,7 @@ class Game {
   }
 
   private restart(): void {
-    this.world = new World(this.data, { seed: this.boot.seed, dummies: this.boot.dummies, enableSpawner: true });
+    this.world = new World(this.data, { seed: this.boot.seed, dummies: this.boot.dummies, bench: this.boot.bench, enableSpawner: this.boot.bench === 0 });
     this.selected = [];
     this.activeKind = null;
     this.gridVersion = -1;
@@ -2317,10 +2473,15 @@ function facingName(angle: number): string {
   return names[oct];
 }
 
-function statLines(entity: Entity, data: GameData, flareCharges = 0): string[] {
-  if (entity.kind === 'thicket') return [`${entity.seamAmount} ${data.strings.sedge}`];
-  if (entity.kind === 'seam') return [`${entity.seamAmount} ${data.strings.sinter}`];
-  if (entity.kind === 'stake') return [`Sight ${data.stake.sight}`, `Flare ${flareCharges}`];
+function statLines(entity: Entity, data: GameData, world?: { tickCount: number; flareReady: number }): string[] {
+  if (entity.kind === 'thicket') return [`${Math.floor(entity.seamAmount)} ${data.strings.sedge}`];
+  if (entity.kind === 'seam' || entity.kind === 'vent' || entity.kind === 'hardpan' || entity.kind === 'rubble') {
+    return [`${Math.floor(entity.seamAmount)} left`];
+  }
+  if (entity.kind === 'stake' && world) {
+    const left = Math.max(0, Math.ceil((world.flareReady - world.tickCount) / data.sim.tickHz));
+    return [`Sight ${data.stake.sight}`, left > 0 ? `Flare ${left}s` : 'Flare ready'];
+  }
   if (entity.braced) return ['Brace on'];
   if (entity.kind === 'gaff') return [`${entity.damage} dmg`, `Reach ${entity.range}`, `Brace (B)`];
   const def = data.units[entity.kind];

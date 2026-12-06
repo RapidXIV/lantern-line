@@ -2,6 +2,7 @@
   "tickHz": 22.4,
   "supplyCap": 200,
   "orderQueueMax": 16,
+  "commandQueueMax": 16,
   "productionQueueMax": 5,
   "deathFadeSeconds": 10,
   "turnDegreesPerSecond": 1440,
@@ -25,5 +26,6 @@
   "acquireLeash": 8,
   "orderRefreshTiles": 1,
   "idleChipSeconds": 5,
-  "idleAlertSeconds": 15
+  "idleAlertSeconds": 15,
+  "flareCooldownSeconds": 45
 }

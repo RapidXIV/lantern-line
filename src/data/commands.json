@@ -17,12 +17,18 @@
   ],
   "cards": {
     "rigger": ["move", "stop", "hold", "attack", "gather", "return", "build", "repair"],
-    "build": ["build-billet", "build-yard", "build-range", "build-sconce", "build-wattle", "back"],
+    "build": ["build-billet", "build-derrick", "build-cairn", "build-ledger", "build-yard", "build-range", "build-pit", "build-sconce", "build-wattle", "back"],
     "carbine": ["move", "stop", "hold", "attack", "patrol"],
     "gaff": ["move", "stop", "hold", "attack", "patrol", "brace"],
+    "mortar": ["move", "stop", "hold", "attack", "patrol", "deploy"],
+    "sighter": ["move", "stop", "hold", "attack", "patrol", "lamp"],
     "stake": ["train-rigger", "flare", "rally", "cancel"],
-    "yard": ["train-gaff", "demolish", "cancel"],
-    "range": ["train-carbine", "demolish", "cancel"],
+    "yard": ["train-gaff", "rally", "demolish", "cancel"],
+    "range": ["train-carbine", "train-sighter", "rally", "demolish", "cancel"],
+    "pit": ["train-mortar", "rally", "demolish", "cancel"],
+    "derrick": ["demolish", "cancel"],
+    "cairn": ["demolish", "cancel"],
+    "ledger": ["demolish", "cancel"],
     "sconce": ["upgrade-hail", "upgrade-lens", "upgrade-pitch", "demolish", "cancel"],
     "wattle": ["build-gate", "demolish", "cancel"],
     "gate": ["lock-gate", "demolish", "cancel"],
@@ -113,10 +119,10 @@
       "id": "train-carbine",
       "label": "Carbine",
       "description": "Train a Carbine at the Range.",
-      "slot": 2,
+      "slot": 1,
       "defaults": {
         "mnemonic": [{ "match": "char", "key": "c" }],
-        "grid": [{ "match": "code", "key": "KeyW" }]
+        "grid": [{ "match": "code", "key": "KeyQ" }]
       }
     },
     {
@@ -228,7 +234,7 @@
     {
       "id": "center-stake",
       "label": "Centre on Stake",
-      "description": "Centre the camera on the Stake.",
+      "description": "Centre the camera on the Stake. Press again to cycle through Cairns.",
       "global": true,
       "defaults": {
         "mnemonic": [{ "match": "code", "key": "Backspace" }],
@@ -281,8 +287,8 @@
       "description": "Select every idle Rigger.",
       "global": true,
       "defaults": {
-        "mnemonic": [{ "match": "code", "key": "F1", "shift": true }],
-        "grid": [{ "match": "code", "key": "F1", "shift": true }]
+        "mnemonic": [{ "match": "code", "key": "F1", "shift": true }, { "match": "code", "key": "F1", "ctrl": true }],
+        "grid": [{ "match": "code", "key": "F1", "shift": true }, { "match": "code", "key": "F1", "ctrl": true }]
       }
     },
     {
@@ -453,40 +459,40 @@
       "id": "build-billet",
       "label": "Billet",
       "description": "Build a Billet. Press, then left-click.",
-      "slot": 7,
+      "slot": 1,
       "defaults": {
         "mnemonic": [{ "match": "char", "key": "b" }],
-        "grid": [{ "match": "code", "key": "KeyS" }]
+        "grid": [{ "match": "code", "key": "KeyQ" }]
       }
     },
     {
       "id": "build-yard",
       "label": "Yard",
       "description": "Build a Yard. Press, then left-click.",
-      "slot": 8,
+      "slot": 6,
       "defaults": {
         "mnemonic": [{ "match": "char", "key": "y" }],
-        "grid": [{ "match": "code", "key": "KeyD" }]
+        "grid": [{ "match": "code", "key": "KeyA" }]
       }
     },
     {
       "id": "build-range",
       "label": "Range",
       "description": "Build a Range. Press, then left-click. Needs a Yard.",
-      "slot": 9,
+      "slot": 7,
       "defaults": {
-        "mnemonic": [{ "match": "char", "key": "e" }],
-        "grid": [{ "match": "code", "key": "KeyF" }]
+        "mnemonic": [{ "match": "char", "key": "r" }],
+        "grid": [{ "match": "code", "key": "KeyS" }]
       }
     },
     {
       "id": "build-sconce",
       "label": "Sconce",
       "description": "Build a Sconce. Press, then left-click. Needs a Yard.",
-      "slot": 10,
+      "slot": 9,
       "defaults": {
-        "mnemonic": [{ "match": "char", "key": "o" }],
-        "grid": [{ "match": "code", "key": "KeyG" }]
+        "mnemonic": [{ "match": "char", "key": "s" }],
+        "grid": [{ "match": "code", "key": "KeyF" }]
       }
     },
     {
@@ -512,7 +518,7 @@
     {
       "id": "flare",
       "label": "Flare",
-      "description": "Reveal ground near the Stake. Press, then left-click.",
+      "description": "Reveal any tile on the map for a few seconds, including high ground. Then it recharges.",
       "slot": 2,
       "defaults": {
         "mnemonic": [{ "match": "char", "key": "f" }],
@@ -595,7 +601,7 @@
       "description": "Remove this building. Press again within 2 seconds to confirm. Under construction this cancels and refunds part of the cost.",
       "slot": 5,
       "defaults": {
-        "mnemonic": [{ "match": "code", "key": "Delete" }],
+        "mnemonic": [{ "match": "code", "key": "Delete" }, { "match": "char", "key": "x" }],
         "grid": [{ "match": "code", "key": "KeyT" }]
       }
     },
@@ -607,6 +613,106 @@
       "defaults": {
         "mnemonic": [{ "match": "code", "key": "F4" }],
         "grid": [{ "match": "code", "key": "F4" }]
+      }
+    },
+    {
+      "id": "build-derrick",
+      "label": "Derrick",
+      "description": "Cap a free vent so Riggers can draw Naphtha.",
+      "slot": 2,
+      "defaults": {
+        "mnemonic": [{ "match": "char", "key": "d" }],
+        "grid": [{ "match": "code", "key": "KeyW" }]
+      }
+    },
+    {
+      "id": "build-cairn",
+      "label": "Cairn",
+      "description": "Build a Cairn on a marked site.",
+      "slot": 3,
+      "defaults": {
+        "mnemonic": [{ "match": "char", "key": "c" }],
+        "grid": [{ "match": "code", "key": "KeyE" }]
+      }
+    },
+    {
+      "id": "build-ledger",
+      "label": "Ledger",
+      "description": "Assay hall. Gates Lens. Needs a Range.",
+      "slot": 4,
+      "defaults": {
+        "mnemonic": [{ "match": "char", "key": "l" }],
+        "grid": [{ "match": "code", "key": "KeyR" }]
+      }
+    },
+    {
+      "id": "build-pit",
+      "label": "Pit",
+      "description": "Trains Mortars and gates Pitch. Needs a Range and a Derrick.",
+      "slot": 8,
+      "defaults": {
+        "mnemonic": [{ "match": "char", "key": "p" }],
+        "grid": [{ "match": "code", "key": "KeyD" }]
+      }
+    },
+    {
+      "id": "train-mortar",
+      "label": "Mortar",
+      "description": "Train a Mortar at the Pit.",
+      "slot": 1,
+      "defaults": {
+        "mnemonic": [{ "match": "char", "key": "m" }],
+        "grid": [{ "match": "code", "key": "KeyQ" }]
+      }
+    },
+    {
+      "id": "train-sighter",
+      "label": "Sighter",
+      "description": "Train a Sighter at the Range.",
+      "slot": 2,
+      "defaults": {
+        "mnemonic": [{ "match": "char", "key": "s" }],
+        "grid": [{ "match": "code", "key": "KeyW" }]
+      }
+    },
+    {
+      "id": "deploy",
+      "label": "Deploy",
+      "description": "Plant the Mortar so it can fire. Move or Stop picks it up.",
+      "slot": 6,
+      "defaults": {
+        "mnemonic": [{ "match": "char", "key": "d" }],
+        "grid": [{ "match": "code", "key": "KeyA" }]
+      }
+    },
+    {
+      "id": "lamp",
+      "label": "Lamp",
+      "description": "Plant a Lamp within 4 tiles. It reveals high ground.",
+      "slot": 6,
+      "defaults": {
+        "mnemonic": [{ "match": "char", "key": "l" }],
+        "grid": [{ "match": "code", "key": "KeyA" }]
+      }
+    },
+    {
+      "id": "economy",
+      "label": "Economy",
+      "description": "List fields, vents, and empty Cairn sites.",
+      "global": true,
+      "defaults": {
+        "mnemonic": [{ "match": "code", "key": "F3", "shift": true }],
+        "grid": [{ "match": "code", "key": "F3", "shift": true }]
+      }
+    },
+    {
+      "id": "lock-all-gates",
+      "label": "Lock all gates",
+      "description": "Lock or unlock every Gate.",
+      "global": true,
+      "defaults": {
+        "mnemonic": [{ "match": "char", "key": "g", "alt": true }],
+        "grid": [{ "match": "code", "key": "KeyG", "alt": true }]
       }
     }
   ],

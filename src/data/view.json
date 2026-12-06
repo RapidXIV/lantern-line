@@ -23,7 +23,7 @@
   "boxDragPx": 4,
   "selectionPadPx": 2,
   "selectionMinPx": 28,
-  "unpickable": ["vent", "expansion", "cairn", "rubble"],
+  "unpickable": ["vent", "expansion", "expansion_site", "cairn", "cairn_site_marker", "ground_p3", "rubble"],
   "moveMarkerMs": 300,
   "orderPulseMs": 100,
   "incomeFlashMs": 150,

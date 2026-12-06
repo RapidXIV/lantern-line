@@ -73,12 +73,13 @@
       "mark": "Ra",
       "blocks": true,
       "trains": [
-        { "unit": "carbine", "cost": 50, "time": 403, "command": "train-carbine" }
+        { "unit": "carbine", "cost": 50, "costN": 0, "time": 403, "command": "train-carbine" },
+        { "unit": "sighter", "cost": 75, "costN": 0, "time": 336, "command": "train-sighter" }
       ]
     },
     "sconce": {
       "name": "Sconce",
-      "costS": 100,
+      "costS": 125,
       "costD": 0,
       "costN": 0,
       "time": 560,
@@ -190,6 +191,81 @@
       "sprite": "gate_u",
       "mark": "Ga",
       "blocks": true
+    },
+    "derrick": {
+      "name": "Derrick",
+      "costS": 75,
+      "costD": 0,
+      "costN": 0,
+      "time": 470,
+      "hp": 450,
+      "armor": 1,
+      "armorType": "Structure",
+      "sight": 7,
+      "radius": 1,
+      "footprint": [2, 2],
+      "supplyProvided": 0,
+      "requires": "vent",
+      "sprite": "derrick",
+      "mark": "D",
+      "blocks": true
+    },
+    "cairn": {
+      "name": "Cairn",
+      "costS": 300,
+      "costD": 0,
+      "costN": 0,
+      "time": 1344,
+      "hp": 1200,
+      "armor": 1,
+      "armorType": "Structure",
+      "sight": 10,
+      "radius": 1.5,
+      "footprint": [3, 3],
+      "supplyProvided": 6,
+      "requires": "site",
+      "sprite": "cairn",
+      "mark": "C",
+      "blocks": true
+    },
+    "ledger": {
+      "name": "Ledger",
+      "costS": 150,
+      "costD": 0,
+      "costN": 100,
+      "time": 1120,
+      "hp": 850,
+      "armor": 1,
+      "armorType": "Structure",
+      "sight": 8,
+      "radius": 1.5,
+      "footprint": [3, 3],
+      "supplyProvided": 0,
+      "requires": "range",
+      "sprite": "ledger",
+      "mark": "L",
+      "blocks": true
+    },
+    "pit": {
+      "name": "Pit",
+      "costS": 150,
+      "costD": 0,
+      "costN": 100,
+      "time": 1120,
+      "hp": 1250,
+      "armor": 1,
+      "armorType": "Structure",
+      "sight": 8,
+      "radius": 1.5,
+      "footprint": [3, 3],
+      "supplyProvided": 0,
+      "requires": "range+derrick",
+      "sprite": "pit",
+      "mark": "P",
+      "blocks": true,
+      "trains": [
+        { "unit": "mortar", "cost": 125, "costN": 75, "time": 672, "command": "train-mortar" }
+      ]
     }
   }
 }

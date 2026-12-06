@@ -1,4 +1,5 @@
 // Wave budgets and the W1–W10 rosters. Counts come from the phase brief.
+import phase3 from '../data/phase3a.json';
 
 export interface WaveRoster {
   wave: number;
@@ -12,6 +13,18 @@ export interface WaveRoster {
   packQuill: number;
   elite: boolean;
   boss: boolean;
+  fray?: number;
+}
+
+interface ScriptedWave {
+  burr: number;
+  fray: number;
+  scute: number;
+  quill: number;
+  hardened: number;
+  packBurr: number;
+  packScute: number;
+  packQuill: number;
 }
 
 const SCRIPTED: Record<number, Omit<WaveRoster, 'wave' | 'budget' | 'elite' | 'boss'>> = {
@@ -89,8 +102,51 @@ export function waveRoster(n: number): WaveRoster {
 }
 
 export function rosterThreat(roster: WaveRoster): number {
-  const bodies = roster.burr + roster.packBurr + (roster.scute + roster.hardened + roster.packScute) * 4 + (roster.quill + roster.packQuill) * 2;
+  const fray = (roster.fray ?? 0) * 0.5;
+  const bodies = roster.burr + roster.packBurr + fray + (roster.scute + roster.hardened + roster.packScute) * 4 + (roster.quill + roster.packQuill) * 2;
   return bodies;
+}
+
+/** Density multiplier D(N). Waves 1–10 are listed. Later waves climb by a fixed step. */
+export function waveDensity(n: number): number {
+  const listed = (phase3.density as Record<string, number>)[String(n)];
+  if (listed !== undefined) return listed;
+  return phase3.density['10'] + phase3.densityStep * (n - 10);
+}
+
+/** The wave the director actually spawns. Waves 1–10 are the Phase 3A table. */
+export function liveRoster(n: number): WaveRoster {
+  const elite = n % 5 === 0 && n % 10 !== 0;
+  const boss = n % 10 === 0;
+  const budget = waveBudget(n);
+  const script = (phase3.waves as Record<string, ScriptedWave>)[String(n)];
+  if (script) return { wave: n, budget, elite, boss, ...script };
+  const base = waveRoster(n);
+  const d = waveDensity(n);
+  const scale = (value: number) => Math.max(0, Math.round(value * d));
+  const slots = scale(base.burr + base.packBurr);
+  const pairs = Math.floor(slots / 2);
+  const packBurr = Math.min(scale(base.packBurr), slots - pairs);
+  return {
+    wave: n,
+    budget,
+    elite,
+    boss,
+    burr: Math.max(0, slots - pairs - packBurr),
+    fray: pairs * 2,
+    scute: scale(base.scute),
+    quill: scale(base.quill),
+    hardened: scale(base.hardened),
+    packBurr,
+    packScute: scale(base.packScute),
+    packQuill: scale(base.packQuill),
+  };
+}
+
+/** How many bodies a roster puts on the field, counting a Fray as one body. */
+export function rosterBodies(roster: WaveRoster): number {
+  return roster.burr + (roster.fray ?? 0) + roster.scute + roster.quill + roster.hardened
+    + roster.packBurr + roster.packScute + roster.packQuill;
 }
 
 /** How many Welts announce this wave. W10 uses one. */

@@ -1,4 +1,6 @@
 # Option B "bright" palette: 48 colours, rethought ramps (not v1 + saturation).
+# D76: per-type enemy hues are in palette_b_enemy_v2.py (+16, not listed here).
+# check_palette uses PALETTE_CHECK (64). PALETTE_B itself stays 48.
 # Keys are role names; v1 role equivalents noted where useful.
 PALETTE_B = {
  # Charter kit (12): steel-blue armour with indigo shadows -> cool white rims; greener fatigues

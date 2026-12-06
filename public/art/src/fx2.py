@@ -4,6 +4,10 @@ import math, random
 from PIL import Image, ImageDraw
 from common import *
 from fx import px_, line, ellipse
+from palette_b_enemy_v2 import FAMILY
+QUILL_X = FAMILY["bug_quill"]["ramp"]["x"]   # D76: type-coloured Quill FX (mid)
+SCUTE_W = FAMILY["bug_scute"]["ramp"]["w"]
+SCUTE_X = FAMILY["bug_scute"]["ramp"]["x"]
 
 LAMP, HALO, HOT, FLASH, EMBER, RED = "#FFFFF4", "#FFF08C", "#FFB020", "#FFA850", "#FF5A1E", "#FF3A3A"
 SMK, SMK2, CR = "#4A4E6A", "#2E2A3A", "#141A2E"
@@ -172,14 +176,14 @@ def quill_spike(a, k):
     im = blank(16, 16); ux, uy = math.cos(math.radians(a)), math.sin(math.radians(a))
     line(im, 8 - ux * 6, 8 - uy * 6, 8 - ux * 2, 8 - uy * 2, "#7A3A1A")
     line(im, 8 - ux * 2, 8 - uy * 2, 8, 8, "#E6DCC4")
-    px_(im, round(8 - ux * 4 - uy), round(8 - uy * 4 + ux), "#B03A5C"); px_(im, round(8 - ux * 6), round(8 - uy * 6), "#2A0C1A")
+    px_(im, round(8 - ux * 4 - uy), round(8 - uy * 4 + ux), QUILL_X); px_(im, round(8 - ux * 6), round(8 - uy * 6), "#2A0C1A")
     return im
 quill_spike.frames = 1
 def quill_hit():
     F = [["...E...", ".E.W.E.", "..WWW..", "EWWWWWE", "..WWW..", ".E.W.E.", "...E..."], ["E.....E", "...x...", ".x...x.", "...x...", ".x...x.", "...x...", "E.....E"]]
     out = []
     for f in F:
-        im = blank(12, 12); place(im, f, {'E': "#B03A5C", 'W': "#E6DCC4", 'x': "#7A3A1A"}, 2, 2); out.append(im)
+        im = blank(12, 12); place(im, f, {'E': QUILL_X, 'W': "#E6DCC4", 'x': "#7A3A1A"}, 2, 2); out.append(im)
     return out
 
 # ---------- Scute crush (heavy claw slam: 3 deep gouges + dust), 3 frames 24x16 pivot 12,10
@@ -191,7 +195,7 @@ def scute_crush():
             x0 = 6 + j * 5
             for t in range(7):
                 if k == 0 and t > 3: break
-                px_(im, x0 + t // 2, 2 + t, "#E6DCC4" if k < 2 else "#B03A5C"); px_(im, x0 + t // 2 + 1, 2 + t, "#6A1838")
+                px_(im, x0 + t // 2, 2 + t, "#E6DCC4" if k < 2 else SCUTE_X); px_(im, x0 + t // 2 + 1, 2 + t, SCUTE_W)
         if k >= 1:
             ellipse(im, 12, 12, 9 + k * 1.5, 3 + k * 0.5, "#C8B07A" if k == 1 else "#A08A5A", 1)
         out.append(im)

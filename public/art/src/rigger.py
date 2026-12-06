@@ -123,7 +123,11 @@ SEDGE_K = {'K': "#2E2A3A", 'd': "#8A5418", 'h': "#D8A238", 'b': "#4A2A10"}
 WELD = [".H.H.", "H.W.H", ".WCW.", "H.W.H", ".H.H."]
 WELD_K = {'W': "#FFFFF4", 'C': "#40F0E0", 'H': "#FFF08C"}
 CHAFF = ["h...d", ".d.h.", "..h..", ".h.d."]
-def frame(d, leg_i=0, pose="mid", bob=0, carry=False, spark=False, shift=(0,0), weld=False, chaff=False):
+# Phase 3a: Hardpan block (carried like the chunk: pale flat top, sand band, straight faces) + stone spall (quarrying)
+HARDPAN_BLOCK = [".KKKKK.", "KttttlK", "KLLLLmK", "KssssmK", "KLLLLmK", ".KKKKK."]
+HARDPAN_K = {'K': "#2E2A3A", 't': "#E4E2F2", 'l': "#B4BAD4", 'L': "#B4BAD4", 'm': "#8A90B0", 's': "#C8B07A"}
+SPALL = ["t...m", ".m.t.", "..t..", ".t.m."]
+def frame(d, leg_i=0, pose="mid", bob=0, carry=False, spark=False, shift=(0,0), weld=False, chaff=False, spall=False):
     xo, body = BODY[d]
     im = blank(*CELL)
     legs = (FRONT if KIND[d] == "front" else SIDE)[leg_i]
@@ -133,7 +137,9 @@ def frame(d, leg_i=0, pose="mid", bob=0, carry=False, spark=False, shift=(0,0), 
     if back_arm: place(im, arm, CH, xo + ax + shift[0], OY + ay + bob + shift[1])
     place(im, body, CH, xo + shift[0], OY + bob + shift[1])
     if not back_arm: place(im, arm, CH, xo + ax + shift[0], OY + ay + bob + shift[1])
-    if carry == "sedge":
+    if carry == "hardpan":
+        cx, cy = CLAW[d]; place(im, HARDPAN_BLOCK, HARDPAN_K, cx + shift[0] - 1, cy + bob + shift[1] - 1)
+    elif carry == "sedge":
         cx, cy = CLAW[d]; place(im, SEDGE_BUNDLE, SEDGE_K, cx + shift[0] - 1, cy + bob + shift[1] - 2)
     elif carry:
         cx, cy = CLAW[d]; place(im, CHUNK, CH, cx + shift[0], cy + bob + shift[1])
@@ -144,6 +150,12 @@ def frame(d, leg_i=0, pose="mid", bob=0, carry=False, spark=False, shift=(0,0), 
         else: cx_, cy_ = max(cs, key=lambda p: p[1]); cy_ += 1
         if weld: place(im, WELD, WELD_K, xo + ax2 + cx_ - 2, OY + ay2 + cy_ - 1)
         else: place(im, CHAFF, SEDGE_K, xo + ax2 + cx_ - 2, OY + ay2 + cy_ - 2)
+    if spall:
+        ax2, ay2, arm2 = ARM[d]["down"]
+        cs = [(x, y) for y, r in enumerate(arm2) for x, ch in enumerate(r) if ch == 'C']
+        if d in ("ne", "n"): cx_, cy_ = min(cs, key=lambda p: p[1]); cy_ -= 3
+        else: cx_, cy_ = max(cs, key=lambda p: p[1]); cy_ += 1
+        place(im, SPALL, HARDPAN_K, xo + ax2 + cx_ - 2, OY + ay2 + cy_ - 2)
     if spark:
         ax2, ay2, arm2 = ARM[d]["down"]
         cs = [(x, y) for y, r in enumerate(arm2) for x, ch in enumerate(r) if ch == 'C']
@@ -172,7 +184,7 @@ def death(d):
     if d in ("ne","n"): fr[2] = mirror(fr[2])
     return fr
 
-def build(phase2=False):
+def build(phase2=False, phase3=False):
     A = {}
     A["idle"] = [[frame(d), frame(d, bob=1)] for d in DIRS]
     A["move"] = [[frame(d, i, bob=(1 if i in (1,3) else 0)) for i in range(4)] for d in DIRS]
@@ -187,9 +199,16 @@ def build(phase2=False):
         A["gather_sedge"] = [[frame(d, 0, "raised"), frame(d, 0, "down", chaff=True), frame(d, 0, "down", bob=1), frame(d, 0, "mid")] for d in DIRS]
         A["carry_sedge_idle"] = [[frame(d, carry="sedge"), frame(d, bob=1, carry="sedge")] for d in DIRS]
         A["carry_sedge_move"] = [[frame(d, i, bob=(1 if i in (1,3) else 0), carry="sedge") for i in range(4)] for d in DIRS]
+    if phase3:
+        # Phase 3a (D46): Hardpan quarrying + carrying a cut block
+        A["quarry"] = [[frame(d, 0, "raised"), frame(d, 0, "down", spall=True), frame(d, 0, "down", bob=1), frame(d, 0, "mid")] for d in DIRS]
+        A["carry_hardpan_idle"] = [[frame(d, carry="hardpan"), frame(d, bob=1, carry="hardpan")] for d in DIRS]
+        A["carry_hardpan_move"] = [[frame(d, i, bob=(1 if i in (1,3) else 0), carry="hardpan") for i in range(4)] for d in DIRS]
     return A
 
 FPS = {"idle":(2,4,True), "move":(4,10,True), "mine":(4,8,True), "attack":(3,12,False), "death":(3,10,False),
        "carry_idle":(2,4,True), "carry_move":(4,10,True),
-       "repair":(4,8,True), "gather_sedge":(4,8,True), "carry_sedge_idle":(2,4,True), "carry_sedge_move":(4,10,True)}
+       "repair":(4,8,True), "gather_sedge":(4,8,True), "carry_sedge_idle":(2,4,True), "carry_sedge_move":(4,10,True),
+       "quarry":(4,8,True), "carry_hardpan_idle":(2,4,True), "carry_hardpan_move":(4,10,True)}
 PHASE2_ANIMS = ["repair", "gather_sedge", "carry_sedge_idle", "carry_sedge_move"]
+PHASE3A_ANIMS = ["quarry", "carry_hardpan_idle", "carry_hardpan_move"]

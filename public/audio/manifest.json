@@ -1,18 +1,18 @@
 {
-  "name": "Lantern Line \u2014 Phase 1 SFX",
-  "version": "phase1-sfx-1",
+  "name": "Lantern Line \u2014 Phase 1 + Phase 3A SFX",
+  "version": "phase3a-sfx-1",
   "date": "2026-12-05",
-  "status": "Confirmed by Ryan Dec 5, 3:10 PM PT (D36); production started (SFX first)",
+  "status": "Phase 1 confirmed by Ryan Dec 5, 3:10 PM PT (D36). Phase 3A + Phase 2 gap SFX approved by Ryan Dec 5, 2026 (~7:20 PM PT): \"sounds sound good. don't be afraid to use tried and proven sounds for UI.\"",
   "brief": "specialists/audio_direction_v3.md",
   "quality_bar": "v3: reject mood, faction, clarity, license and fit misses; when in doubt, leave a gap.",
-  "scope": "Phase 1 SFX only. No music. No voice. No Phase 2 events.",
-  "format": "OGG Vorbis (~q5), mono, 48 kHz. Trimmed (leading/trailing silence only), 40 Hz high-pass, short fades, peak-normalized per role (UI quieter than combat). Integrated LUFS is omitted for one-shots shorter than 0.4 s.",
+  "scope": "Phase 1 SFX plus Phase 3A events and Phase 2 gaps (ui.error, unit.burr.hiss, wave stings, call-early). No music. No voice. No Phase 3B events (Granuloma, pearls, Inflammation, mortar starshell).",
+  "format": "OGG Vorbis (~q5), mono, 48 kHz. Trimmed (leading/trailing silence only), 40 Hz high-pass, short fades, peak-normalized per role (UI ticks quieter; weapons hotter so they cut through). Integrated LUFS is omitted for one-shots shorter than about 0.4 s. env.derrick.pump is a seamless loop (loop the whole file).",
   "layout": "sfx/{units,weapons,ui,environment}/",
   "counts": {
-    "units": 1,
-    "weapons": 2,
-    "ui": 5,
-    "environment": 3
+    "units": 3,
+    "weapons": 6,
+    "ui": 11,
+    "environment": 10
   },
   "files": [
     {
@@ -289,6 +289,781 @@
       "loop_points": null,
       "voice_role": null,
       "phase": 1
+    },
+    {
+      "file": "sfx/environment/env_derrick_pump.ogg",
+      "event_id": "env.derrick.pump",
+      "use": "Derrick pump loop. Soft thump on each beat over a steady hum. Seamless; keep quiet under other SFX.",
+      "folder": "environment",
+      "source_url": "https://opengameart.org/content/30-cc0-sfx-loops",
+      "source_file": "pump_01.ogg",
+      "pack": "30 CC0 SFX loops",
+      "author": "rubberduck",
+      "license": "CC0 1.0",
+      "duration_s": 2.853,
+      "loudness": {
+        "lufs_integrated": -37.2,
+        "max_volume_dbfs": -19.9,
+        "true_peak_dbfs": -19.9,
+        "mean_volume_dbfs": -36.7
+      },
+      "sample_rate": 48000,
+      "channels": 1,
+      "format": "ogg/vorbis",
+      "loop": true,
+      "loop_points": {
+        "start_s": 0.0,
+        "end_s": 2.853
+      },
+      "voice_role": null,
+      "phase": "3A",
+      "chosen_option": "A",
+      "source_layers": [
+        {
+          "source_file": "pump_01.ogg",
+          "pack": "30 CC0 SFX loops",
+          "author": "rubberduck",
+          "source_url": "https://opengameart.org/content/30-cc0-sfx-loops",
+          "license": "CC0 1.0"
+        },
+        {
+          "source_file": "steam hisses - Marker #1.wav",
+          "pack": "Steam release sounds",
+          "author": "XilliX, bart, W3AVE",
+          "source_url": "https://opengameart.org/content/steam-release-sounds",
+          "license": "CC0 1.0"
+        },
+        {
+          "source_file": "thud3.wav",
+          "pack": "Metal Impact Sounds",
+          "author": "Hazmat Harry",
+          "source_url": "https://opengameart.org/content/metal-impact-sounds",
+          "license": "CC0 1.0"
+        }
+      ]
+    },
+    {
+      "file": "sfx/environment/env_hardpan_quarry.ogg",
+      "event_id": "env.hardpan.quarry",
+      "use": "Rigger striking a Hardpan quarry. Single clean pick chip on stone, short ring.",
+      "folder": "environment",
+      "source_url": "https://opengameart.org/content/mining-sample",
+      "source_file": "mining_1.ogg",
+      "pack": "Mining sample",
+      "author": "TinyWorlds",
+      "license": "CC0 1.0",
+      "duration_s": 0.537,
+      "loudness": {
+        "lufs_integrated": -24.6,
+        "max_volume_dbfs": -8.1,
+        "true_peak_dbfs": -8.1,
+        "mean_volume_dbfs": -23.1
+      },
+      "sample_rate": 48000,
+      "channels": 1,
+      "format": "ogg/vorbis",
+      "loop": false,
+      "loop_points": null,
+      "voice_role": null,
+      "phase": "3A",
+      "chosen_option": "A"
+    },
+    {
+      "file": "sfx/environment/env_trench_dig.ogg",
+      "event_id": "env.trench.dig",
+      "use": "Trench dig: dry earthy shovel scoop ending in a soft thump.",
+      "folder": "environment",
+      "source_url": "https://opengameart.org/content/scrapes",
+      "source_file": "scrape-2.ogg",
+      "pack": "Scrapes",
+      "author": "AntumDeluge",
+      "license": "CC0 1.0",
+      "duration_s": 0.525,
+      "loudness": {
+        "lufs_integrated": -25.7,
+        "max_volume_dbfs": -8.8,
+        "true_peak_dbfs": -8.8,
+        "mean_volume_dbfs": -26.2
+      },
+      "sample_rate": 48000,
+      "channels": 1,
+      "format": "ogg/vorbis",
+      "loop": false,
+      "loop_points": null,
+      "voice_role": null,
+      "phase": "3A",
+      "chosen_option": "A",
+      "source_layers": [
+        {
+          "source_file": "scrape-2.ogg",
+          "pack": "Scrapes",
+          "author": "AntumDeluge",
+          "source_url": "https://opengameart.org/content/scrapes",
+          "license": "CC0 1.0"
+        },
+        {
+          "source_file": "thud3.wav",
+          "pack": "Metal Impact Sounds",
+          "author": "Hazmat Harry",
+          "source_url": "https://opengameart.org/content/metal-impact-sounds",
+          "license": "CC0 1.0"
+        }
+      ]
+    },
+    {
+      "file": "sfx/environment/env_trench_sink.ogg",
+      "event_id": "env.trench.sink",
+      "use": "Trench sink: short slide of earth settling into a low thud.",
+      "folder": "environment",
+      "source_url": "https://opengameart.org/content/scrapes",
+      "source_file": "scrape-1.ogg",
+      "pack": "Scrapes",
+      "author": "AntumDeluge",
+      "license": "CC0 1.0",
+      "duration_s": 0.66,
+      "loudness": {
+        "lufs_integrated": -22.3,
+        "max_volume_dbfs": -6.5,
+        "true_peak_dbfs": -6.5,
+        "mean_volume_dbfs": -23.5
+      },
+      "sample_rate": 48000,
+      "channels": 1,
+      "format": "ogg/vorbis",
+      "loop": false,
+      "loop_points": null,
+      "voice_role": null,
+      "phase": "3A",
+      "chosen_option": "A",
+      "source_layers": [
+        {
+          "source_file": "scrape-1.ogg",
+          "pack": "Scrapes",
+          "author": "AntumDeluge",
+          "source_url": "https://opengameart.org/content/scrapes",
+          "license": "CC0 1.0"
+        },
+        {
+          "source_file": "thud2.wav",
+          "pack": "Metal Impact Sounds",
+          "author": "Hazmat Harry",
+          "source_url": "https://opengameart.org/content/metal-impact-sounds",
+          "license": "CC0 1.0"
+        }
+      ]
+    },
+    {
+      "file": "sfx/environment/env_trench_packed.ogg",
+      "event_id": "env.trench.packed",
+      "use": "Packed-ground rejection: dull compacted-earth pat, very short.",
+      "folder": "environment",
+      "source_url": "https://opengameart.org/content/metal-impact-sounds",
+      "source_file": "thud3.wav",
+      "pack": "Metal Impact Sounds",
+      "author": "Hazmat Harry",
+      "license": "CC0 1.0",
+      "duration_s": 0.16,
+      "loudness": {
+        "lufs_integrated": null,
+        "max_volume_dbfs": -8.4,
+        "true_peak_dbfs": -8.4,
+        "mean_volume_dbfs": -23.5
+      },
+      "sample_rate": 48000,
+      "channels": 1,
+      "format": "ogg/vorbis",
+      "loop": false,
+      "loop_points": null,
+      "voice_role": null,
+      "phase": "3A",
+      "chosen_option": "A"
+    },
+    {
+      "file": "sfx/environment/env_trench_spike.ogg",
+      "event_id": "env.trench.spike",
+      "use": "Spiked Trench: iron spike driven in, bright hit with a heavy thud under it.",
+      "folder": "environment",
+      "source_url": "https://opengameart.org/content/100-cc0-sfx-2",
+      "source_file": "sfx100v2_metal_hit_01.ogg",
+      "pack": "100 CC0 SFX #2",
+      "author": "rubberduck (collection; contributors geekygnome, OwlishMedia, farcodev)",
+      "license": "CC0 1.0",
+      "duration_s": 0.185,
+      "loudness": {
+        "lufs_integrated": null,
+        "max_volume_dbfs": -6.7,
+        "true_peak_dbfs": -6.7,
+        "mean_volume_dbfs": -29.4
+      },
+      "sample_rate": 48000,
+      "channels": 1,
+      "format": "ogg/vorbis",
+      "loop": false,
+      "loop_points": null,
+      "voice_role": null,
+      "phase": "3A",
+      "chosen_option": "A",
+      "source_layers": [
+        {
+          "source_file": "sfx100v2_metal_hit_01.ogg",
+          "pack": "100 CC0 SFX #2",
+          "author": "rubberduck (collection; contributors geekygnome, OwlishMedia, farcodev)",
+          "source_url": "https://opengameart.org/content/100-cc0-sfx-2",
+          "license": "CC0 1.0"
+        },
+        {
+          "source_file": "thud3.wav",
+          "pack": "Metal Impact Sounds",
+          "author": "Hazmat Harry",
+          "source_url": "https://opengameart.org/content/metal-impact-sounds",
+          "license": "CC0 1.0"
+        }
+      ]
+    },
+    {
+      "file": "sfx/environment/env_ashlar_place.ogg",
+      "event_id": "env.ashlar.place",
+      "use": "Ashlar placement: heavy plated block set down (slam, stone crunch, low thud).",
+      "folder": "environment",
+      "source_url": "https://opengameart.org/content/100-cc0-sfx",
+      "source_file": "slam_03.ogg",
+      "pack": "100 CC0 SFX",
+      "author": "rubberduck",
+      "license": "CC0 1.0",
+      "duration_s": 0.363,
+      "loudness": {
+        "lufs_integrated": null,
+        "max_volume_dbfs": -7.5,
+        "true_peak_dbfs": -7.5,
+        "mean_volume_dbfs": -23.7
+      },
+      "sample_rate": 48000,
+      "channels": 1,
+      "format": "ogg/vorbis",
+      "loop": false,
+      "loop_points": null,
+      "voice_role": null,
+      "phase": "3A",
+      "chosen_option": "A",
+      "source_layers": [
+        {
+          "source_file": "slam_03.ogg",
+          "pack": "100 CC0 SFX",
+          "author": "rubberduck",
+          "source_url": "https://opengameart.org/content/100-cc0-sfx",
+          "license": "CC0 1.0"
+        },
+        {
+          "source_file": "qubodupImpactStone.ogg",
+          "pack": "Impact",
+          "author": "Iwan 'qubodup' Gabovitch",
+          "source_url": "https://opengameart.org/content/impact",
+          "license": "CC0 1.0"
+        },
+        {
+          "source_file": "thud2.wav",
+          "pack": "Metal Impact Sounds",
+          "author": "Hazmat Harry",
+          "source_url": "https://opengameart.org/content/metal-impact-sounds",
+          "license": "CC0 1.0"
+        }
+      ]
+    },
+    {
+      "file": "sfx/weapons/weapon_mortar_deploy.ogg",
+      "event_id": "weapon.mortar.deploy",
+      "use": "Mortar deploy: tripod set-down (clank, latch, chain rattle, base thud).",
+      "folder": "weapons",
+      "source_url": "https://opengameart.org/content/100-cc0-sfx",
+      "source_file": "slam_04.ogg",
+      "pack": "100 CC0 SFX",
+      "author": "rubberduck",
+      "license": "CC0 1.0",
+      "duration_s": 0.917,
+      "loudness": {
+        "lufs_integrated": -29.0,
+        "max_volume_dbfs": -7.3,
+        "true_peak_dbfs": -7.3,
+        "mean_volume_dbfs": -29.0
+      },
+      "sample_rate": 48000,
+      "channels": 1,
+      "format": "ogg/vorbis",
+      "loop": false,
+      "loop_points": null,
+      "voice_role": null,
+      "phase": "3A",
+      "chosen_option": "A",
+      "source_layers": [
+        {
+          "source_file": "slam_04.ogg",
+          "pack": "100 CC0 SFX",
+          "author": "rubberduck",
+          "source_url": "https://opengameart.org/content/100-cc0-sfx",
+          "license": "CC0 1.0"
+        },
+        {
+          "source_file": "metal_hit_03.ogg",
+          "pack": "100 CC0 metal and wood SFX",
+          "author": "rubberduck",
+          "source_url": "https://opengameart.org/content/100-cc0-metal-and-wood-sfx",
+          "license": "CC0 1.0"
+        },
+        {
+          "source_file": "chain_01.ogg",
+          "pack": "80 CC0 RPG SFX",
+          "author": "rubberduck",
+          "source_url": "https://opengameart.org/content/80-cc0-rpg-sfx",
+          "license": "CC0 1.0"
+        },
+        {
+          "source_file": "metalLatch.ogg",
+          "pack": "Kenney 50 RPG sound effects",
+          "author": "Kenney",
+          "source_url": "https://opengameart.org/content/50-rpg-sound-effects",
+          "license": "CC0 1.0"
+        }
+      ]
+    },
+    {
+      "file": "sfx/weapons/weapon_mortar_fire.ogg",
+      "event_id": "weapon.mortar.fire",
+      "use": "Mortar fire: hollow tube thoomp, deep low pop with a thin air puff, no crack.",
+      "folder": "weapons",
+      "source_url": "https://opengameart.org/content/100-cc0-sfx",
+      "source_file": "explosion.ogg",
+      "pack": "100 CC0 SFX",
+      "author": "rubberduck",
+      "license": "CC0 1.0",
+      "duration_s": 0.677,
+      "loudness": {
+        "lufs_integrated": -26.5,
+        "max_volume_dbfs": -3.5,
+        "true_peak_dbfs": -3.5,
+        "mean_volume_dbfs": -25.8
+      },
+      "sample_rate": 48000,
+      "channels": 1,
+      "format": "ogg/vorbis",
+      "loop": false,
+      "loop_points": null,
+      "voice_role": null,
+      "phase": "3A",
+      "chosen_option": "A",
+      "source_layers": [
+        {
+          "source_file": "explosion.ogg",
+          "pack": "100 CC0 SFX",
+          "author": "rubberduck",
+          "source_url": "https://opengameart.org/content/100-cc0-sfx",
+          "license": "CC0 1.0"
+        },
+        {
+          "source_file": "hit_03.ogg",
+          "pack": "100 CC0 SFX",
+          "author": "rubberduck",
+          "source_url": "https://opengameart.org/content/100-cc0-sfx",
+          "license": "CC0 1.0"
+        },
+        {
+          "source_file": "shot_01.ogg",
+          "pack": "100 CC0 SFX",
+          "author": "rubberduck",
+          "source_url": "https://opengameart.org/content/100-cc0-sfx",
+          "license": "CC0 1.0"
+        },
+        {
+          "source_file": "sfx100v2_thunder_01.ogg",
+          "pack": "100 CC0 SFX #2",
+          "author": "rubberduck (collection; contributors geekygnome, OwlishMedia, farcodev)",
+          "source_url": "https://opengameart.org/content/100-cc0-sfx-2",
+          "license": "CC0 1.0"
+        }
+      ]
+    },
+    {
+      "file": "sfx/weapons/weapon_mortar_impact.ogg",
+      "event_id": "weapon.mortar.impact",
+      "use": "Mortar impact: short heavy boom with debris patter, no long tail.",
+      "folder": "weapons",
+      "source_url": "https://opengameart.org/content/100-cc0-sfx",
+      "source_file": "explosion.ogg",
+      "pack": "100 CC0 SFX",
+      "author": "rubberduck",
+      "license": "CC0 1.0",
+      "duration_s": 0.764,
+      "loudness": {
+        "lufs_integrated": -27.4,
+        "max_volume_dbfs": -4.1,
+        "true_peak_dbfs": -4.1,
+        "mean_volume_dbfs": -28.9
+      },
+      "sample_rate": 48000,
+      "channels": 1,
+      "format": "ogg/vorbis",
+      "loop": false,
+      "loop_points": null,
+      "voice_role": null,
+      "phase": "3A",
+      "chosen_option": "A",
+      "source_layers": [
+        {
+          "source_file": "explosion.ogg",
+          "pack": "100 CC0 SFX",
+          "author": "rubberduck",
+          "source_url": "https://opengameart.org/content/100-cc0-sfx",
+          "license": "CC0 1.0"
+        },
+        {
+          "source_file": "sfx100v2_thunder_01.ogg",
+          "pack": "100 CC0 SFX #2",
+          "author": "rubberduck (collection; contributors geekygnome, OwlishMedia, farcodev)",
+          "source_url": "https://opengameart.org/content/100-cc0-sfx-2",
+          "license": "CC0 1.0"
+        },
+        {
+          "source_file": "thud2.wav",
+          "pack": "Metal Impact Sounds",
+          "author": "Hazmat Harry",
+          "source_url": "https://opengameart.org/content/metal-impact-sounds",
+          "license": "CC0 1.0"
+        }
+      ]
+    },
+    {
+      "file": "sfx/units/unit_sighter_lamp.ogg",
+      "event_id": "unit.sighter.lamp",
+      "use": "Sighter lamp igniting: soft fuel whoosh with a warm glass tone.",
+      "folder": "units",
+      "source_url": "https://opengameart.org/content/100-cc0-sfx",
+      "source_file": "bell_02.ogg",
+      "pack": "100 CC0 SFX",
+      "author": "rubberduck",
+      "license": "CC0 1.0",
+      "duration_s": 0.706,
+      "loudness": {
+        "lufs_integrated": -28.0,
+        "max_volume_dbfs": -9.5,
+        "true_peak_dbfs": -9.3,
+        "mean_volume_dbfs": -28.9
+      },
+      "sample_rate": 48000,
+      "channels": 1,
+      "format": "ogg/vorbis",
+      "loop": false,
+      "loop_points": null,
+      "voice_role": null,
+      "phase": "3A",
+      "chosen_option": "A",
+      "source_layers": [
+        {
+          "source_file": "bell_02.ogg",
+          "pack": "100 CC0 SFX",
+          "author": "rubberduck",
+          "source_url": "https://opengameart.org/content/100-cc0-sfx",
+          "license": "CC0 1.0"
+        },
+        {
+          "source_file": "spell_fire_06.ogg",
+          "pack": "80 CC0 RPG SFX",
+          "author": "rubberduck",
+          "source_url": "https://opengameart.org/content/80-cc0-rpg-sfx",
+          "license": "CC0 1.0"
+        }
+      ]
+    },
+    {
+      "file": "sfx/weapons/weapon_etcher_spit.ogg",
+      "event_id": "weapon.etcher.spit",
+      "use": "Etcher spit: wet acidic slime burst with a short hiss (organic, not mechanical).",
+      "folder": "weapons",
+      "source_url": "https://opengameart.org/content/80-cc0-rpg-sfx",
+      "source_file": "creature_slime_03.ogg",
+      "pack": "80 CC0 RPG SFX",
+      "author": "rubberduck",
+      "license": "CC0 1.0",
+      "duration_s": 0.312,
+      "loudness": {
+        "lufs_integrated": null,
+        "max_volume_dbfs": -5.7,
+        "true_peak_dbfs": -5.6,
+        "mean_volume_dbfs": -24.9
+      },
+      "sample_rate": 48000,
+      "channels": 1,
+      "format": "ogg/vorbis",
+      "loop": false,
+      "loop_points": null,
+      "voice_role": null,
+      "phase": "3A",
+      "chosen_option": "A",
+      "source_layers": [
+        {
+          "source_file": "creature_slime_03.ogg",
+          "pack": "80 CC0 RPG SFX",
+          "author": "rubberduck",
+          "source_url": "https://opengameart.org/content/80-cc0-rpg-sfx",
+          "license": "CC0 1.0"
+        },
+        {
+          "source_file": "steam hisses - Marker #2.wav",
+          "pack": "Steam release sounds",
+          "author": "XilliX, bart, W3AVE",
+          "source_url": "https://opengameart.org/content/steam-release-sounds",
+          "license": "CC0 1.0"
+        }
+      ]
+    },
+    {
+      "file": "sfx/units/unit_burr_hiss.ogg",
+      "event_id": "unit.burr.hiss",
+      "use": "Burr hiss / attack bark. Steam-like chitin hiss with two tiny clicks; non-vocal (enemies have no voice). Option B, the less-thin of the two candidates.",
+      "folder": "units",
+      "source_url": "https://opengameart.org/content/metal-impact-sounds",
+      "source_file": "clink1_0.wav",
+      "pack": "Metal Impact Sounds",
+      "author": "Hazmat Harry",
+      "license": "CC0 1.0",
+      "duration_s": 0.47,
+      "loudness": {
+        "lufs_integrated": -22.3,
+        "max_volume_dbfs": -8.8,
+        "true_peak_dbfs": -8.5,
+        "mean_volume_dbfs": -26.3
+      },
+      "sample_rate": 48000,
+      "channels": 1,
+      "format": "ogg/vorbis",
+      "loop": false,
+      "loop_points": null,
+      "voice_role": null,
+      "phase": "2",
+      "chosen_option": "B",
+      "source_layers": [
+        {
+          "source_file": "clink1_0.wav",
+          "pack": "Metal Impact Sounds",
+          "author": "Hazmat Harry",
+          "source_url": "https://opengameart.org/content/metal-impact-sounds",
+          "license": "CC0 1.0"
+        },
+        {
+          "source_file": "clink3.wav",
+          "pack": "Metal Impact Sounds",
+          "author": "Hazmat Harry",
+          "source_url": "https://opengameart.org/content/metal-impact-sounds",
+          "license": "CC0 1.0"
+        },
+        {
+          "source_file": "steam hisses - Marker #4.wav",
+          "pack": "Steam release sounds",
+          "author": "XilliX, bart, W3AVE",
+          "source_url": "https://opengameart.org/content/steam-release-sounds",
+          "license": "CC0 1.0"
+        }
+      ]
+    },
+    {
+      "file": "sfx/ui/ui_wave_elite.ogg",
+      "event_id": "ui.wave.elite",
+      "use": "Elite-wave sting, heavier than the telegraph. Low slightly-dissonant gong pair. Optional underscore; play nothing if the narrator just spoke.",
+      "folder": "ui",
+      "source_url": "https://opengameart.org/content/100-cc0-sfx",
+      "source_file": "gong_02.ogg",
+      "pack": "100 CC0 SFX",
+      "author": "rubberduck",
+      "license": "CC0 1.0",
+      "duration_s": 1.054,
+      "loudness": {
+        "lufs_integrated": -23.5,
+        "max_volume_dbfs": -6.1,
+        "true_peak_dbfs": -6.1,
+        "mean_volume_dbfs": -23.3
+      },
+      "sample_rate": 48000,
+      "channels": 1,
+      "format": "ogg/vorbis",
+      "loop": false,
+      "loop_points": null,
+      "voice_role": null,
+      "phase": "2",
+      "chosen_option": "A",
+      "source_layers": [
+        {
+          "source_file": "gong_02.ogg",
+          "pack": "100 CC0 SFX",
+          "author": "rubberduck",
+          "source_url": "https://opengameart.org/content/100-cc0-sfx",
+          "license": "CC0 1.0"
+        },
+        {
+          "source_file": "thud2.wav",
+          "pack": "Metal Impact Sounds",
+          "author": "Hazmat Harry",
+          "source_url": "https://opengameart.org/content/metal-impact-sounds",
+          "license": "CC0 1.0"
+        }
+      ]
+    },
+    {
+      "file": "sfx/ui/ui_wave_boss.ogg",
+      "event_id": "ui.wave.boss",
+      "use": "Boss-wave sting, same family as elite, heavier still (low bell, gong, rumble). Optional underscore; play nothing if the narrator just spoke.",
+      "folder": "ui",
+      "source_url": "https://opengameart.org/content/100-cc0-sfx",
+      "source_file": "gong_01.ogg",
+      "pack": "100 CC0 SFX",
+      "author": "rubberduck",
+      "license": "CC0 1.0",
+      "duration_s": 2.586,
+      "loudness": {
+        "lufs_integrated": -24.4,
+        "max_volume_dbfs": -7.2,
+        "true_peak_dbfs": -7.2,
+        "mean_volume_dbfs": -23.6
+      },
+      "sample_rate": 48000,
+      "channels": 1,
+      "format": "ogg/vorbis",
+      "loop": false,
+      "loop_points": null,
+      "voice_role": null,
+      "phase": "2",
+      "chosen_option": "A",
+      "source_layers": [
+        {
+          "source_file": "gong_01.ogg",
+          "pack": "100 CC0 SFX",
+          "author": "rubberduck",
+          "source_url": "https://opengameart.org/content/100-cc0-sfx",
+          "license": "CC0 1.0"
+        },
+        {
+          "source_file": "bong1.wav",
+          "pack": "Metal Impact Sounds",
+          "author": "Hazmat Harry",
+          "source_url": "https://opengameart.org/content/metal-impact-sounds",
+          "license": "CC0 1.0"
+        },
+        {
+          "source_file": "sfx100v2_thunder_01.ogg",
+          "pack": "100 CC0 SFX #2",
+          "author": "rubberduck (collection; contributors geekygnome, OwlishMedia, farcodev)",
+          "source_url": "https://opengameart.org/content/100-cc0-sfx-2",
+          "license": "CC0 1.0"
+        },
+        {
+          "source_file": "thud2.wav",
+          "pack": "Metal Impact Sounds",
+          "author": "Hazmat Harry",
+          "source_url": "https://opengameart.org/content/metal-impact-sounds",
+          "license": "CC0 1.0"
+        }
+      ]
+    },
+    {
+      "file": "sfx/ui/ui_error.ogg",
+      "event_id": "ui.error",
+      "use": "Denied-click / command rejected. Short soft Kenney 'nope' buzz, ~140 ms, quiet UI tier. Prefer silence if a narrator error just took the slot.",
+      "folder": "ui",
+      "source_url": "https://opengameart.org/content/interface-sounds",
+      "source_file": "error_008.ogg",
+      "pack": "Kenney Interface Sounds",
+      "author": "Kenney",
+      "license": "CC0 1.0",
+      "duration_s": 0.139,
+      "loudness": {
+        "lufs_integrated": null,
+        "max_volume_dbfs": -10.3,
+        "true_peak_dbfs": -10.3,
+        "mean_volume_dbfs": -30.5
+      },
+      "sample_rate": 48000,
+      "channels": 1,
+      "format": "ogg/vorbis",
+      "loop": false,
+      "loop_points": null,
+      "voice_role": null,
+      "phase": "2",
+      "chosen_option": "new (Kenney Interface Sounds)"
+    },
+    {
+      "file": "sfx/ui/ui_gate_lock_all.ogg",
+      "event_id": "ui.gate.lock_all",
+      "use": "Lock-all Gates: solid panel close / latch clunk. Classic Kenney close.",
+      "folder": "ui",
+      "source_url": "https://opengameart.org/content/interface-sounds",
+      "source_file": "close_002.ogg",
+      "pack": "Kenney Interface Sounds",
+      "author": "Kenney",
+      "license": "CC0 1.0",
+      "duration_s": 0.31,
+      "loudness": {
+        "lufs_integrated": null,
+        "max_volume_dbfs": -9.4,
+        "true_peak_dbfs": -9.2,
+        "mean_volume_dbfs": -24.3
+      },
+      "sample_rate": 48000,
+      "channels": 1,
+      "format": "ogg/vorbis",
+      "loop": false,
+      "loop_points": null,
+      "voice_role": null,
+      "phase": "3A",
+      "chosen_option": "new (Kenney Interface Sounds)"
+    },
+    {
+      "file": "sfx/ui/ui_wave_call_early.ogg",
+      "event_id": "ui.wave.call_early",
+      "use": "Call-early confirm tick. Crisp Kenney click, distinct from the order tick (tick_001) and move marker (tick_004). Not a second wave-incoming sting.",
+      "folder": "ui",
+      "source_url": "https://opengameart.org/content/interface-sounds",
+      "source_file": "click_001.ogg",
+      "pack": "Kenney Interface Sounds",
+      "author": "Kenney",
+      "license": "CC0 1.0",
+      "duration_s": 0.038,
+      "loudness": {
+        "lufs_integrated": null,
+        "max_volume_dbfs": -9.3,
+        "true_peak_dbfs": -9.2,
+        "mean_volume_dbfs": -27.8
+      },
+      "sample_rate": 48000,
+      "channels": 1,
+      "format": "ogg/vorbis",
+      "loop": false,
+      "loop_points": null,
+      "voice_role": null,
+      "phase": "2",
+      "chosen_option": "new (Kenney Interface Sounds)"
+    },
+    {
+      "file": "sfx/ui/ui_wave_telegraph.ogg",
+      "event_id": "ui.wave.telegraph",
+      "use": "Wave telegraph / pack-spawned sting. Clear short Kenney alert ping. Optional underscore for the 12 s telegraph; play nothing if the narrator just spoke.",
+      "folder": "ui",
+      "source_url": "https://opengameart.org/content/interface-sounds",
+      "source_file": "confirmation_003.ogg",
+      "pack": "Kenney Interface Sounds",
+      "author": "Kenney",
+      "license": "CC0 1.0",
+      "duration_s": 0.317,
+      "loudness": {
+        "lufs_integrated": null,
+        "max_volume_dbfs": -8.5,
+        "true_peak_dbfs": -8.5,
+        "mean_volume_dbfs": -22.7
+      },
+      "sample_rate": 48000,
+      "channels": 1,
+      "format": "ogg/vorbis",
+      "loop": false,
+      "loop_points": null,
+      "voice_role": null,
+      "phase": "2",
+      "chosen_option": "new (Kenney Interface Sounds)"
     }
   ],
   "gaps": [

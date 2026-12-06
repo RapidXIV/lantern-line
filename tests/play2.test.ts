@@ -23,22 +23,21 @@ describe('training spread', () => {
 });
 
 describe('flare', () => {
-  it('reveals a high tile and spends a charge', () => {
+  it('reveals a high tile anywhere on the map and then waits out its cooldown', () => {
     const world = new World(loadGameData(), { seed: 3, enableSpawner: false });
-    const stake = world.stake!;
-    const x = stake.x + 4;
-    const y = stake.y;
-    const tx = Math.floor(x);
-    const ty = Math.floor(y);
-    const cell = ty * world.width + tx;
+    const x = 80.5;
+    const y = 80.5;
+    const cell = Math.floor(y) * world.width + Math.floor(x);
     world.fog[cell] = 0;
     world.elevation[cell] = 1;
-    const before = world.flareCharges;
     world.issueFlare(x, y);
     runTicks(world, 1);
-    expect(world.flareCharges).toBe(before - 1);
     expect(world.flares).toHaveLength(1);
     expect(world.fog[cell]).toBe(2);
+    world.issueFlare(x + 2, y);
+    runTicks(world, 1);
+    expect(world.flares).toHaveLength(1);
+    expect(world.notice.startsWith(world.data.strings.flareRecharging)).toBe(true);
   });
 });
 

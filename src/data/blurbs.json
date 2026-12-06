@@ -14,5 +14,14 @@
   "flare": "Reveals an area for a few seconds, including high ground.",
   "build": "Open the list of buildings a Rigger can place.",
   "gather": "Send Riggers to gather. Right-click a Sinter seam or a Sedge thicket.",
-  "repair": "Send Riggers to repair a damaged building."
+  "repair": "Send Riggers to repair a damaged building.",
+  "derrick": "Caps a Naphtha vent so Riggers can draw seep.",
+  "pit": "Trains Mortars and gates Pitch; a dug firing pit.",
+  "ledger": "Assay hall that gates Lens; research opens later.",
+  "mortar": "Long-range shells; deploy to fire, needs vision.",
+  "sighter": "Fragile scout; plants Lamps so others can see.",
+  "cairn": "Site drop-off with a small beacon and supply.",
+  "hardpan": "Quarried basin rock, stockpiled until Ashlar.",
+  "vent": "Fuel seep; build a Derrick before gathering.",
+  "fray": "Loose fibrin tassels; frail, they rush the line in pairs."
 }

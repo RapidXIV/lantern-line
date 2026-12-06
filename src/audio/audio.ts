@@ -22,6 +22,8 @@ export class AudioBus {
   private volumes: Record<string, number>;
   private readonly buffers = new Map<string, AudioBuffer>();
   private readonly pendingFiles = new Map<string, ArrayBuffer>();
+  private readonly deathAt: number[] = [];
+  private readonly frayAt: number[] = [];
 
   constructor(private readonly data: GameData['sounds']) {
     this.volumes = { ...data.defaults, ...readVolumes() };
@@ -70,6 +72,19 @@ export class AudioBus {
     }
   }
 
+  /** Drop extra death voices instead of queueing them. */
+  private allowDeath(id: string, now: number): boolean {
+    const crowd = this.data.crowd;
+    const windowMs = crowd?.frayWindowMs ?? 250;
+    while (this.deathAt.length > 0 && now - this.deathAt[0] > windowMs) this.deathAt.shift();
+    while (this.frayAt.length > 0 && now - this.frayAt[0] > windowMs) this.frayAt.shift();
+    if (this.deathAt.length >= (crowd?.enemyDeaths ?? 6)) return false;
+    if (id.startsWith('unit.fray') && this.frayAt.length >= (crowd?.frayDeaths ?? 4)) return false;
+    this.deathAt.push(now);
+    if (id.startsWith('unit.fray')) this.frayAt.push(now);
+    return true;
+  }
+
   setVolume(channel: string, value: number): void {
     this.volumes[channel] = value;
     if (channel === 'master' && this.master) this.master.gain.value = value;
@@ -83,10 +98,11 @@ export class AudioBus {
 
   play(id: string): void {
     const now = performance.now();
+    if (id.endsWith('.death') && !this.allowDeath(id, now)) return;
     this.log.push({ at: now, id });
     if (this.log.length > 40) this.log.shift();
     console.debug('[sound]', id);
-    const spec = this.data.events[id as keyof typeof this.data.events] as { file?: string; volume: number; channel: string; cooldown: number; maxVoices: number; blip?: { freq: number; dur: number; wave: string } } | undefined;
+    const spec = this.data.events[id as keyof typeof this.data.events] as { file?: string; volume: number; channel: string; cooldown: number; maxVoices: number; pitchSemitones?: number; blip?: { freq: number; dur: number; wave: string } } | undefined;
     if (!spec) return;
     const prev = this.last.get(id) ?? -Infinity;
     if (id !== 'ui.order_tick' && spec.cooldown > 0 && now - prev < spec.cooldown * 1000) return;
@@ -102,6 +118,7 @@ export class AudioBus {
       const source = this.ctx.createBufferSource();
       const gain = this.ctx.createGain();
       source.buffer = buffer;
+      source.playbackRate.value = spec.pitchSemitones ? 2 ** (spec.pitchSemitones / 12) : 1;
       gain.gain.value = Math.max(0.0001, spec.volume);
       source.connect(gain);
       gain.connect(channel);

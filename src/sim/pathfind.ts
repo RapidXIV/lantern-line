@@ -97,14 +97,37 @@ export function segmentClear(
   return true;
 }
 
-function smooth(grid: Uint8Array, w: number, h: number, points: Vec[], radius: number): Vec[] {
+function tileCostAt(costs: Float64Array | undefined, w: number, x: number, y: number): number {
+  if (!costs) return 1;
+  const value = costs[idx(Math.floor(x), Math.floor(y), w)];
+  return Number.isFinite(value) && value > 0 ? value : 1;
+}
+
+/** A shortcut may not cross a tile that costs more than the route it replaces. */
+function shortcutOk(grid: Uint8Array, w: number, h: number, points: Vec[], from: number, to: number, radius: number, costs?: Float64Array): boolean {
+  if (!segmentClear(grid, w, h, points[from].x, points[from].y, points[to].x, points[to].y, radius)) return false;
+  if (!costs) return true;
+  let along = 1;
+  for (let i = from; i <= to; i++) along = Math.max(along, tileCostAt(costs, w, points[i].x, points[i].y));
+  const dist = Math.hypot(points[to].x - points[from].x, points[to].y - points[from].y);
+  const steps = Math.max(1, Math.ceil(dist / 0.5));
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const x = points[from].x + (points[to].x - points[from].x) * t;
+    const y = points[from].y + (points[to].y - points[from].y) * t;
+    if (tileCostAt(costs, w, x, y) > along + 0.01) return false;
+  }
+  return true;
+}
+
+function smooth(grid: Uint8Array, w: number, h: number, points: Vec[], radius: number, costs?: Float64Array): Vec[] {
   if (points.length <= 2) return points.slice();
   const out: Vec[] = [points[0]];
   let anchor = 0;
   while (anchor < points.length - 1) {
     let best = anchor + 1;
     for (let i = points.length - 1; i > anchor + 1; i--) {
-      if (segmentClear(grid, w, h, points[anchor].x, points[anchor].y, points[i].x, points[i].y, radius)) {
+      if (shortcutOk(grid, w, h, points, anchor, i, radius, costs)) {
         best = i;
         break;
       }
@@ -193,5 +216,5 @@ export function findPath(
   }
   tiles.reverse();
   if (exact) tiles.push(exact);
-  return smooth(grid, w, h, tiles, radius);
+  return smooth(grid, w, h, tiles, radius, costs);
 }

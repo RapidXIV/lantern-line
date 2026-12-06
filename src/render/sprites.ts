@@ -20,6 +20,10 @@ interface ArtAsset {
   autotile?: { file: string; frames: number };
   damaged?: { file: string; frames: number };
   states?: { file: string; frames: number };
+  states_p3?: { file: string; frames: number };
+  ground_p3?: { file: string };
+  file?: string;
+  marker?: { file: string; frames?: number };
 }
 
 export class SpriteLibrary {
@@ -139,7 +143,11 @@ export class SpriteLibrary {
     }
     if (asset.autotile?.file) jobs.push({ name: 'autotile', file: asset.autotile.file, frames: asset.autotile.frames, rows: 1 });
     if (asset.damaged?.file) jobs.push({ name: 'damaged', file: asset.damaged.file, frames: asset.damaged.frames, rows: 1 });
-    if (asset.states?.file) jobs.push({ name: 'states', file: asset.states.file, frames: asset.states.frames, rows: 1 });
+    const states = asset.states_p3 ?? asset.states;
+    if (states?.file) jobs.push({ name: 'states', file: states.file, frames: states.frames, rows: 1 });
+    if (asset.file) jobs.push({ name: 'decal', file: asset.file, frames: 1, rows: 1 });
+    if (asset.ground_p3?.file) jobs.push({ name: 'ground', file: asset.ground_p3.file, frames: 1, rows: 1 });
+    if (asset.marker?.file) jobs.push({ name: 'marker', file: asset.marker.file, frames: asset.marker.frames ?? 1, rows: 1 });
     await Promise.all(jobs.map((job) => this.sliceSheet(asset, job)));
   }
 

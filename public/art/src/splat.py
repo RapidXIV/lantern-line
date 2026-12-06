@@ -38,8 +38,9 @@ EMISSIVE = {"lamp": "#FFFFF4", "halo": "#FFF08C", "cyan": "#40F0E0", "ember": "#
 ORGANIC = {"flesh", "fleshD", "kera", "bone"}
 # hard-surface thresholds on shade = dot(normal, LIGHT): box top ~0.76, SW (lit) wall ~0.22, SE (shadow) wall ~-0.62
 TH = {2: [0.0], 3: [-0.2, 0.55], 4: [-0.9, 0.0, 0.6], 5: [-0.9, 0.0, 0.5, 0.9], 6: [-0.9, 0.0, 0.5, 0.88, 0.97]}
-def tone_index(m, s):
-    n = len(RAMPS[m]["r"])
+def tone_index(m, s, ramps=None):
+    R = ramps if ramps is not None else RAMPS
+    n = len(R[m]["r"])
     if m in ORGANIC:
         return int(min(n - 1, max(0, math.floor((s + 0.30) / 1.25 * n))))
     return sum(1 for t in TH[n] if s > t)
@@ -146,13 +147,14 @@ def rot_x(deg):           # roll about the forward axis
     t = math.radians(deg); c, s = math.cos(t), math.sin(t)
     return np.array([[1, 0, 0], [0, c, -s], [0, s, c]])
 
-def render(model, cell, pivot, facing=None, heading=None, contour=3.0, rim=True, outline=True, tone_bias=0.0, mats_no_contour=(), zclip=None, scale=1.0):
+def render(model, cell, pivot, facing=None, heading=None, contour=3.0, rim=True, outline=True, tone_bias=0.0, mats_no_contour=(), zclip=None, scale=1.0, ramps=None):
     W, H = cell
     P = np.concatenate(model.P); N = np.concatenate(model.N); M = np.array(model.M, dtype=object)
     if scale != 1.0: P = P * scale
     if zclip is not None:
         keep = P[:, 2] <= zclip; P, N, M = P[keep], N[keep], M[keep]
     hd = HEADING[facing] if facing is not None else (heading or 0)
+    RP = RAMPS if not ramps else {**RAMPS, **ramps}            # per-type enemy overlay (D76); default wine stays for Welt / Ledger cyst / trench
     R = rot_z(hd); P = P @ R.T; N = N @ R.T                    # local f,s -> world u,v
     u, v, z = P[:, 0], P[:, 1], P[:, 2]
     sx = (u - v) / SQ2 + pivot[0]; sy = (u + v) / (2 * SQ2) - z + pivot[1]
@@ -176,14 +178,14 @@ def render(model, cell, pivot, facing=None, heading=None, contour=3.0, rim=True,
         mat[y, x] = m
         if m in EMISSIVE: col = EMISSIVE[m]
         else:
-            ramp = RAMPS[m]["r"]; col = ramp[tone_index(m, s_ + tone_bias)]
+            ramp = RP[m]["r"]; col = ramp[tone_index(m, s_ + tone_bias, RP)]
         px[x, y] = rgb(col) + (255,)
     dsel = depth[sel]
     for k, dv in zip(key[sel], dsel):
         y, x = divmod(int(k), W); dep[y, x] = dv
     filled = mat != None
     out = img.copy(); op = out.load()
-    def fam_out(m): return EMISSIVE.get(m) and "#141A2E" if m in EMISSIVE else RAMPS[m]["out"]
+    def fam_out(m): return EMISSIVE.get(m) and "#141A2E" if m in EMISSIVE else RP[m]["out"]
     for y in range(H):
         for x in range(W):
             m = mat[y, x]
@@ -192,7 +194,7 @@ def render(model, cell, pivot, facing=None, heading=None, contour=3.0, rim=True,
                     for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
                         xx, yy = x + dx, y + dy
                         if 0 <= xx < W and 0 <= yy < H and mat[yy, xx] is not None:
-                            mm = mat[yy, xx]; op[x, y] = rgb(RAMPS[mm]["out"] if mm in RAMPS else ("#2A0C1A" if mm in ("bugvoid", "pink", "bone") else "#141A2E")) + (255,); break
+                            mm = mat[yy, xx]; op[x, y] = rgb(RP[mm]["out"] if mm in RP else ("#2A0C1A" if mm in ("bugvoid", "pink", "bone") else "#141A2E")) + (255,); break
                 continue
             if m in EMISSIVE: continue
             # internal contour: a neighbour clearly in front of this pixel -> dark line on this (farther) surface
@@ -200,10 +202,10 @@ def render(model, cell, pivot, facing=None, heading=None, contour=3.0, rim=True,
                 for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
                     xx, yy = x + dx, y + dy
                     if 0 <= xx < W and 0 <= yy < H and mat[yy, xx] is not None and dep[yy, xx] - dep[y, x] > contour:
-                        op[x, y] = rgb(RAMPS[m]["out"]) + (255,); break
+                        op[x, y] = rgb(RP[m]["out"]) + (255,); break
                 else:
                     pass
-            if rim and RAMPS[m]["rim"]:
+            if rim and RP[m]["rim"]:
                 if (x - 1 < 0 or mat[y, x - 1] is None) or (y - 1 < 0 or mat[y - 1, x] is None):
-                    op[x, y] = rgb(RAMPS[m]["rim"]) + (255,)
+                    op[x, y] = rgb(RP[m]["rim"]) + (255,)
     return out

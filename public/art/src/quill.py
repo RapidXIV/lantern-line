@@ -4,6 +4,8 @@ import math
 import numpy as np
 from common import *
 from splat import Model, render, rot_y, rot_x
+from palette_b_enemy_v2 import flesh_ramps
+QUILL_RAMPS = flesh_ramps("bug_quill")  # D76 violet-magenta; bone / keratin wound stay shared
 
 CELL, PIVOT = (32, 40), (16, 36)
 
@@ -43,7 +45,7 @@ def model(gait=0.0, lift=(0, 0), rear=0.0, flare=0.0, drop=0.0, roll=0.0, splay=
             m.capsule(hip, knee, 0.8, 0.7, "fleshD"); m.capsule(knee, foot, 0.7, 0.45, "fleshD")
     return m
 
-def r(d, **kw): return render(model(**kw), CELL, PIVOT, facing=d, contour=3.0)
+def r(d, **kw): return render(model(**kw), CELL, PIVOT, facing=d, contour=3.0, ramps=QUILL_RAMPS)
 
 def anims(d):
     idle = [r(d), r(d, flare=0.15, jaw=0.4), r(d, flare=0.05)]

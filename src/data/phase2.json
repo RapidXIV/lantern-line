@@ -10,11 +10,8 @@
   "sedgeMineTicks": 162,
   "sedgeCarry": 5,
   "flare": {
-    "charges": 2,
     "durationSeconds": 8,
-    "radius": 5,
-    "rechargeSeconds": 90,
-    "range": 14
+    "radius": 5
   },
   "repair": {
     "stake": { "sinter": 100, "sedge": 0, "seconds": 60 },
@@ -23,9 +20,9 @@
     "sconce": { "sinter": 25, "sedge": 0, "seconds": 25 }
   },
   "waves": {
-    "firstCalmSeconds": 180,
-    "calmSeconds": 60,
-    "maxWaveSeconds": 120,
+    "firstCalmSeconds": 100,
+    "calmSeconds": 40,
+    "maxWaveSeconds": 80,
     "pulseGapSeconds": 5,
     "pulses": 4,
     "packTelegraphSeconds": 12,

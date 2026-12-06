@@ -5,6 +5,8 @@ import math
 import numpy as np
 from common import *
 from splat import Model, render, rot_y, rot_x
+from palette_b_enemy_v2 import flesh_ramps
+SCUTE_RAMPS = flesh_ramps("bug_scute")  # D76 jade-moss; bone / keratin wound stay shared
 
 CELL, PIVOT = (48, 56), (24, 52)
 HIPS = [(7, 7, 10), (0, 9, 9), (-7, 8, 9)]          # front, mid, rear (left side; mirrored for right)
@@ -50,7 +52,7 @@ def model(gait=0.0, lift=(0, 0), rear=0.0, drop=0.0, jaw=0.0, breathe=0.0, splay
             m.ellipsoid(knee, (1.5, 1.5, 1.5), "kera")
     return m
 
-def r(d, **kw): return render(model(**kw), CELL, PIVOT, facing=d, contour=4.0)
+def r(d, **kw): return render(model(**kw), CELL, PIVOT, facing=d, contour=4.0, ramps=SCUTE_RAMPS)
 
 def anims(d, hardened=False):
     h = dict(hardened=hardened)

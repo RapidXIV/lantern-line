@@ -4,10 +4,11 @@ import { loadGameData } from '../src/sim/data';
 import { settlePaths } from '../src/sim/settle';
 import { hashState, World } from '../src/sim/world';
 
-function scripted(seed: number): string {
+function scripted(seed: number): { mid: string; end: string } {
   const world = new World(loadGameData(), { seed, enableSpawner: true });
   const riggers = world.entities.filter((e) => e.kind === 'rigger').map((e) => e.id);
   const seam = world.entities.find((e) => e.kind === 'seam');
+  let mid = '';
   for (let tick = 0; tick < 5000; tick++) {
     if (tick === 5 && seam) {
       world.issueOrder(riggers, { type: 'gather', x: seam.x, y: seam.y, targetId: 0, seamId: seam.id });
@@ -18,16 +19,17 @@ function scripted(seed: number): string {
     }
     world.tick();
     settlePaths(world);
+    if (tick === 2600) mid = hashState(world);
   }
-  return hashState(world);
+  return { mid, end: hashState(world) };
 }
 
 describe('determinism', () => {
   it('matches after 5,000 ticks with the same seed and orders', () => {
-    expect(scripted(7)).toBe(scripted(7));
+    expect(scripted(7)).toEqual(scripted(7));
   });
 
   it('diverges when the seed changes', () => {
-    expect(scripted(7)).not.toBe(scripted(8));
+    expect(scripted(7).mid).not.toBe(scripted(8).mid);
   });
 });

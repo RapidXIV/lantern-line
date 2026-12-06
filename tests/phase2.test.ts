@@ -44,7 +44,7 @@ describe('supply', () => {
     expect(world.supplyUsed()).toBe(6);
     expect(world.supplyCap()).toBe(12);
     expect(world.sedge).toBe(60);
-    expect(world.naphtha).toBe(600);
+    expect(world.naphtha).toBe(0);
     const billet = world.placeBuilding('billet', 60, 60, true);
     expect(billet).not.toBeNull();
     expect(world.supplyCap()).toBe(20);
@@ -214,6 +214,11 @@ function fightPack(full: boolean): { holds: boolean; ticks: number; losses: numb
   const world = new World(loadGameData(), { seed: 11, enableSpawner: false });
   world.sinter = 20000;
   world.naphtha = 5000;
+  world.placeBuilding('yard', 70, 70, true);
+  world.placeBuilding('range', 74, 70, true);
+  world.placeBuilding('derrick', 60, 42, true);
+  world.placeBuilding('ledger', 78, 70, true);
+  world.placeBuilding('pit', 82, 70, true);
   const defenders: Entity[] = [];
   const finish = (entity: Entity | null, path = '') => {
     expect(entity).not.toBeNull();

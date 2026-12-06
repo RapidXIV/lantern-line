@@ -1,7 +1,7 @@
 {
- "version": "phase2-1 (full kit: Phase 1 D33 reissue + Phase 2)",
+ "version": "phase3a-3 (full kit: Phase 1 + Phase 2 + Phase 3a vent/Derrick/Hardpan/Cairn; D68 docs: D49/D51 sizes and stocks; Ledger addendum; Fray addendum; D76 enemy palette v2)",
  "authority": "D33: this manifest is authoritative for cells, pivots, frames, footprints and radii (GDD \u00a713.1 points here)",
- "palette": "palette_b (48 colours, see mockups/palette_b.md)",
+ "palette": "palette_b (48 colours, mockups/palette_b.md) + palette_b_enemy_v2 extension (+16 enemy hues, mockups/palette_b_enemy_v2.md) = 64",
  "grid": {
   "tile": [
    64,
@@ -23,8 +23,10 @@
   "facings": "5 drawn rows (s, se, e, ne, n). mirror=true: draw sw/w/nw by flipping se/e/ne horizontally around the pivot (pivot_x' = cell_w - pivot_x)",
   "fps": "frames per second at 1x game speed; loop=false anims hold the last frame",
   "overhang": "sprites may overhang their footprint; draw order by pivot y; footprint/radius are gameplay (balance_v2), never derived from sprite size",
-  "phase": "phase = 1 or 2: the production phase that delivered the asset (anims added later carry their own 'phase'); status 'phase-3-ready' = in GDD \u00a713.2 Phase 3 scope, delivered early.",
-  "turrets": "kind 'turret' (Sconce family): 8 unique facing rows in 'directions' order, mirror = false (art_v5)."
+  "phase": "phase = 1, 2 or 3: the production phase that delivered the asset (anims/keys added later carry their own 'phase' or a _p3 suffix); status 'phase-3-ready' = in GDD \u00a713.2 Phase 3 scope, delivered early.",
+  "turrets": "kind 'turret' (Sconce family): 8 unique facing rows in 'directions' order, mirror = false (art_v5).",
+  "provisional": "provisional: true = placeholder size until Balance Bot confirms; the fields are listed in provisional_fields (edit SIZES in src/build_phase3a.py). Hardpan footprints were confirmed in phase3_balance_draft.md \u00a70 / D51; no current asset is provisional.",
+  "picking": "click picking is alpha-accurate against the sprite (D58/D60). Recommended threshold: alpha >= 128 (D68). A 28x28 px minimum pad applies around the pivot at 1x. Assets or states with pickable: false are not click targets (vent ground_p3, expansion_site decal, cairn_site_marker, quarried-out Hardpan)."
  },
  "assets": [
   {
@@ -122,6 +124,28 @@
      "fps": 10,
      "loop": true,
      "phase": 2
+    },
+    "quarry": {
+     "file": "units/rigger/rigger_quarry.png",
+     "frames": 4,
+     "fps": 8,
+     "loop": true,
+     "phase": 3,
+     "event_frame": 1
+    },
+    "carry_hardpan_idle": {
+     "file": "units/rigger/rigger_carry_hardpan_idle.png",
+     "frames": 2,
+     "fps": 4,
+     "loop": true,
+     "phase": 3
+    },
+    "carry_hardpan_move": {
+     "file": "units/rigger/rigger_carry_hardpan_move.png",
+     "frames": 4,
+     "fps": 10,
+     "loop": true,
+     "phase": 3
     }
    },
    "mirror_map": {
@@ -131,7 +155,8 @@
    },
    "notes": "mine = claw strike on a seam (loop while gathering); carry_idle/carry_move = holding a Sinter chunk (use instead of idle/move while carrying). attack = claw swing.",
    "phase": 1,
-   "notes_phase2": "repair = weld loop on a damaged structure (D31.6) and also the build/construct loop; spawn fx_weld_sparks at the claw on event frames. gather_sedge = cutting loop at a Sedge stand; carry_sedge_idle/move = holding a Sedge bundle (instead of idle/move)."
+   "notes_phase2": "repair = weld loop on a damaged structure (D31.6) and also the build/construct loop; spawn fx_weld_sparks at the claw on event frames. gather_sedge = cutting loop at a Sedge stand; carry_sedge_idle/move = holding a Sedge bundle (instead of idle/move).",
+   "notes_phase3": "quarry = claw strike on a Hardpan face, pale stone spall on event frame 1; carry_hardpan_idle/move = holding a cut Hardpan block."
   },
   {
    "id": "carbine",
@@ -277,7 +302,12 @@
     "nw": "ne"
    },
    "notes": "spawn fx_burr_claw on attack frame 1 at the target; on death frame 2 spawn fx_stain_burr (fade 10 s).",
-   "phase": 1
+   "phase": 1,
+   "palette_family": {
+    "family": "Burr  - wine / rose (anchor, UNCHANGED) | #6A1838 #B03A5C #E0607A #FFA0B0 (plates #4A2A10 #8A5418)",
+    "status": "unchanged wine/rose anchor (D76)",
+    "shared": "shared enemy identity: outline #2A0C1A, wound accent #7A3A1A/#C88050 (keratin: head, claws, blades, bead), bone #E6DCC4, ground ichor #6A1838"
+   }
   },
   {
    "id": "stake",
@@ -536,7 +566,10 @@
      "rows": 1
     }
    },
-   "phase": 1
+   "phase": 1,
+   "palette_family": {
+    "status": "unchanged on purpose (Burr FX / shared wine ichor stain)"
+   }
   },
   {
    "id": "fx_stain_burr",
@@ -558,7 +591,10 @@
      "rows": 1
     }
    },
-   "phase": 1
+   "phase": 1,
+   "palette_family": {
+    "status": "unchanged on purpose (Burr FX / shared wine ichor stain)"
+   }
   },
   {
    "id": "fx_stain_charter",
@@ -1268,7 +1304,12 @@
    "range_tiles": 6,
    "threat_ring_R": 6.35,
    "notes": "dorsal keratin fan; rears and flares on attack, frame 2 = spike leaves (spawn fx_quill_spike from the fan tip toward the target, fx_quill_hit on arrival). Death: spawn fx_stain_quill.",
-   "phase": 2
+   "phase": 2,
+   "palette_family": {
+    "family": "Quill - violet-magenta | #4A1A62 #94309C #CC5CC8 #F0A8EC (plates #2E1040 #6A2A80)",
+    "status": "D76 approved recolour",
+    "shared": "shared enemy identity: outline #2A0C1A, wound accent #7A3A1A/#C88050 (keratin: head, claws, blades, bead), bone #E6DCC4, ground ichor #6A1838"
+   }
   },
   {
    "id": "bug_scute",
@@ -1325,7 +1366,12 @@
    },
    "path_class": "2-tile",
    "notes": "big-enemy size is visual sprite scale only; collision r 0.75 per balance_v2. attack frame 3 = mandible slam (spawn fx_scute_crush). Death: fx_stain_scute.",
-   "phase": 2
+   "phase": 2,
+   "palette_family": {
+    "family": "Scute - jade-moss green chitin (cooler than Sedge) | #123424 #2C6644 #4A9460 #9CD0A8 (plates #0E2418 #1E4A34)",
+    "status": "D76 approved recolour",
+    "shared": "shared enemy identity: outline #2A0C1A, wound accent #7A3A1A/#C88050 (keratin: head, claws, blades, bead), bone #E6DCC4, ground ichor #6A1838"
+   }
   },
   {
    "id": "bug_scute_hardened",
@@ -1383,7 +1429,12 @@
    "path_class": "2-tile",
    "affix": "hardened",
    "notes": "Hardened affix visual tell (W5): bone-rimmed plates + flank guards. Same cell/pivot/radius/frames as bug_scute; the UI shows the 'hardened' pip.",
-   "phase": 2
+   "phase": 2,
+   "palette_family": {
+    "family": "Scute - jade-moss green chitin (cooler than Sedge) | #123424 #2C6644 #4A9460 #9CD0A8 (plates #0E2418 #1E4A34)",
+    "status": "D76 approved recolour",
+    "shared": "shared enemy identity: outline #2A0C1A, wound accent #7A3A1A/#C88050 (keratin: head, claws, blades, bead), bone #E6DCC4, ground ichor #6A1838"
+   }
   },
   {
    "id": "mortar",
@@ -2075,11 +2126,86 @@
      "frames": 3,
      "fps": 4,
      "loop": true,
-     "notes": "full state only: throat bubble"
+     "notes": "full state only: throat bubble",
+     "notes_p3": "Phase 3: plays for state full; idle_half / idle_low / idle_recrust for the others; dry is static."
+    },
+    "idle_half": {
+     "file": "tiles/node_naphtha_vent/node_naphtha_vent_idle_half.png",
+     "frames": 3,
+     "fps": 4,
+     "loop": true,
+     "phase": 3,
+     "notes": "bubble + sheen bead (smaller than full)"
+    },
+    "idle_low": {
+     "file": "tiles/node_naphtha_vent/node_naphtha_vent_idle_low.png",
+     "frames": 3,
+     "fps": 4,
+     "loop": true,
+     "phase": 3,
+     "notes": "small bubble + bead"
+    },
+    "idle_recrust": {
+     "file": "tiles/node_naphtha_vent/node_naphtha_vent_idle_recrust.png",
+     "frames": 3,
+     "fps": 2,
+     "loop": true,
+     "phase": 3,
+     "notes": "slow glint on the returning rivulet (2 fps)"
     }
    },
    "notes": "dark crust cone, black throat, dull-copper seep. No Derrick in Phase 2 (D31); Derrick-on-vent is Phase 3, not drawn.",
-   "phase": 2
+   "phase": 2,
+   "states_p3": {
+    "file": "tiles/node_naphtha_vent/node_naphtha_vent_states_p3.png",
+    "frames": 5,
+    "order": [
+     "full",
+     "half",
+     "low",
+     "dry",
+     "recrust"
+    ],
+    "phase": 3,
+    "rule": "stock 1,800 N at home and Cairn-site vents, 2,500 N at rich vents (D51; replaces the earlier flat 2,500 and the D31 600 stock). State columns are relative to that vent's own pool: col 0 full > 2/3 \u00b7 col 1 half > 1/3 \u00b7 col 2 low > 0 \u00b7 col 3 dry = 0 for the first 220 s \u00b7 col 4 recrust once re-crust starts (220 s after empty, 12% rate, banks to 300 then stops). A banked vent (1-300) keeps showing col 4 (never jumps back to full); draining it to 0 again shows col 3 and restarts the 220 s timer. Cols 0-3 are pixel-identical to the Phase 2 states sheet."
+   },
+   "ground_p3": {
+    "file": "tiles/node_naphtha_vent/node_naphtha_vent_ground.png",
+    "cell": [
+     128,
+     64
+    ],
+    "pivot": [
+     64,
+     32
+    ],
+    "phase": 3,
+    "notes": "optional oily scorch decal drawn on the terrain layer under a placed vent (and under a Derrick-on-vent) so it sits in the basin. Non-blocking and non-pickable (D49 / D68).",
+    "pickable": false,
+    "blocks_pathing": false
+   },
+   "phase3": {
+    "placeable": true,
+    "stock": {
+     "home_and_cairn_sites": 1800,
+     "rich": 2500
+    },
+    "recrust": {
+     "delay_s": 220,
+     "rate": 0.12,
+     "cap": 300
+    },
+    "placement": {
+     "ring0": "2 vents at the Stake (D3, GDD \u00a75)",
+     "cairn_site": "1 vent per Cairn site (D49; gameplay draft wins)",
+     "rich_field": "1 per rich Ring 2 field; rich vents (load 6) reuse this art unchanged",
+     "footprint_blocks": true,
+     "notes": "footprint 2x2 r1.0 unchanged; buildable only by a Derrick (ghost snaps to the throat, UI/UX 3.2)."
+    },
+    "derrick_stack": "while a Derrick stands, hide this vent sprite and draw derrick (its sheets include the vent cone, correctly depth-sorted). On Derrick death the last death frame shows the bare vent + rubble; then swap back to this vent at its current state.",
+    "minimap": "reuse ui minimap_naphtha_3x3 (copper diamond)"
+   },
+   "notes_phase3": "Phase 3a: placed on maps; re-crust state + per-state idles + ground decal added as new files. Phase 2 sheets unchanged."
   },
   {
    "id": "node_sedge",
@@ -2544,7 +2670,11 @@
      "rows": 16
     }
    },
-   "phase": 2
+   "phase": 2,
+   "palette_family": {
+    "family": "Quill - violet-magenta | #4A1A62 #94309C #CC5CC8 #F0A8EC (plates #2E1040 #6A2A80)",
+    "status": "D76 approved recolour (type-coloured FX)"
+   }
   },
   {
    "id": "fx_quill_hit",
@@ -2566,7 +2696,11 @@
      "rows": 1
     }
    },
-   "phase": 2
+   "phase": 2,
+   "palette_family": {
+    "family": "Quill - violet-magenta | #4A1A62 #94309C #CC5CC8 #F0A8EC (plates #2E1040 #6A2A80)",
+    "status": "D76 approved recolour (type-coloured FX)"
+   }
   },
   {
    "id": "fx_scute_crush",
@@ -2588,7 +2722,11 @@
      "rows": 1
     }
    },
-   "phase": 2
+   "phase": 2,
+   "palette_family": {
+    "family": "Scute - jade-moss green chitin (cooler than Sedge) | #123424 #2C6644 #4A9460 #9CD0A8 (plates #0E2418 #1E4A34)",
+    "status": "D76 approved recolour (type-coloured FX)"
+   }
   },
   {
    "id": "fx_gaff_hook",
@@ -2699,7 +2837,10 @@
      "rows": 1
     }
    },
-   "phase": 2
+   "phase": 2,
+   "palette_family": {
+    "status": "unchanged on purpose (Burr FX / shared wine ichor stain)"
+   }
   },
   {
    "id": "fx_stain_quill",
@@ -2721,7 +2862,10 @@
      "rows": 1
     }
    },
-   "phase": 2
+   "phase": 2,
+   "palette_family": {
+    "status": "unchanged on purpose (Burr FX / shared wine ichor stain)"
+   }
   },
   {
    "id": "ui_phase2",
@@ -3063,7 +3207,8 @@
      ],
      "style": "vision",
      "R_tiles_placeholder": 8.0,
-     "radius_source": "balance data (lamp vision radius, set by Balance Bot); 8.0 is a placeholder (D37)"
+     "radius_source": "balance data (lamp vision radius); 8.0 is the confirmed data value (D37 placeholder confirmed by D49 / phase3_balance_draft.md \u00a70 / D51). Rings stay data-driven (D37): never read the radius from this PNG.",
+     "R_tiles": 8.0
     },
     "ring_mortar_splash_preview": {
      "file": "ui/rings/ring_mortar_splash_preview.png",
@@ -3104,7 +3249,7 @@
      "mortar_deadzone": "solid 2 px #FF3A3A + Bayer hatch #6A1838",
      "splash_preview": "nested 1 px #FFB020 / #FF5A1E",
      "R": "R = attacker collision radius + range (edge-to-edge, D13); half-axes 45.25R x 22.63R px at S=1",
-     "note": "PNG rings are S=1 references; at S>1 the engine should draw the same style procedurally (large rings are big bitmaps). sconce_lamp_vision R 8 is an art placeholder until the balance doc names a vision radius.",
+     "note": "PNG rings are S=1 references; at S>1 the engine should draw the same style procedurally (large rings are big bitmaps). sconce_lamp_vision R 8 is the confirmed data value (D49 / \u00a70 / D51); still draw the ring from data, not from this PNG (D37).",
      "data_driven": "D37: ring radii are NOT baked. The engine draws every range/vision/threat/dead-zone/splash ring procedurally from balance data at runtime using R and the ring_styles above (half-axes 45.25R x 22.63R px at S=1). Ring PNGs and their R values are style references only; never read radii from them."
     },
     "wave_bell": {
@@ -3212,6 +3357,557 @@
     }
    },
    "phase": 2
+  },
+  {
+   "id": "derrick",
+   "kind": "building",
+   "cell": [
+    96,
+    104
+   ],
+   "pivot": [
+    48,
+    72
+   ],
+   "directions": [
+    "s"
+   ],
+   "mirror": false,
+   "footprint": [
+    2,
+    2
+   ],
+   "collision_radius": 1.0,
+   "size_source": "balance_v2 \u00a72 (2x2 structures r 1.0)",
+   "anims": {
+    "idle": {
+     "file": "buildings/derrick/derrick_idle.png",
+     "frames": 2,
+     "fps": 2,
+     "loop": true,
+     "notes": "no Riggers working: beam parked, cyan status blink"
+    },
+    "working": {
+     "file": "buildings/derrick/derrick_working.png",
+     "frames": 4,
+     "fps": 6,
+     "loop": true,
+     "event_frame": 2,
+     "notes": "1-3 Riggers drawing: beam rocks, crank turns, copper drip at the collar, sight glass fills; frame 2 = stroke (optional 'Naphtha +' tick)"
+    },
+    "idle_dry": {
+     "file": "buildings/derrick/derrick_idle_dry.png",
+     "frames": 2,
+     "fps": 2,
+     "loop": true,
+     "notes": "vent empty / re-crusting: cracked cold cone, beam level, slow dim teal blink (a Derrick on an empty vent stays standing and trickles)"
+    },
+    "construction": {
+     "file": "buildings/derrick/derrick_construction.png",
+     "frames": 3,
+     "fps": 0,
+     "loop": false,
+     "state_set": "show col 0/1/2 at 0-33/33-66/66-100% build progress (vent cone always whole)"
+    },
+    "death": {
+     "file": "buildings/derrick/derrick_death.png",
+     "frames": 6,
+     "fps": 8,
+     "loop": false
+    }
+   },
+   "work_points": {
+    "world_units": [
+     [
+      38,
+      4
+     ],
+     [
+      4,
+      38
+     ],
+     [
+      -24,
+      40
+     ]
+    ],
+    "px": [
+     [
+      72,
+      87
+     ],
+     [
+      24,
+      87
+     ],
+     [
+      3,
+      78
+     ]
+    ],
+    "order": [
+     "crank (SE)",
+     "front skid (SW)",
+     "tank valve (W)"
+    ],
+    "marker": "ui part derrick_work_point (drawn while selected)",
+    "notes": "3 Riggers saturate (balance_v2); brass floor pads are baked into the sprite at these points."
+   },
+   "build": {
+    "on": "free node_naphtha_vent only",
+    "ghost": "2x2 ghost snaps to the vent throat; invalid elsewhere ('Needs a free vent')"
+   },
+   "notes": "skeletal pumpjack: A-frame samson post, walking beam + horsehead over the throat, polished rod into an open collar (the dark well stays visible), crank/counterweights behind, small tank + pipe on the W side. Steel/brass/team trim, copper = Naphtha only; never lamp-core, never #FF8A28. Sheets include the vent cone (the stack is baked so depth sorting is correct).",
+   "apron_note": "apron decal = 128x64 footprint diamond; node_naphtha_vent ground_p3 decal may stay under it",
+   "phase": 3
+  },
+  {
+   "id": "node_hardpan_small",
+   "kind": "resource_node",
+   "cell": [
+    64,
+    48
+   ],
+   "pivot": [
+    32,
+    32
+   ],
+   "footprint": [
+    1,
+    1
+   ],
+   "collision_radius": 0.5,
+   "size_source": "phase3_balance_draft.md \u00a70 / D51 (confirmed; 1x1 r 0.5, holds 1,000; was D46 placeholder)",
+   "states": {
+    "file": "tiles/node_hardpan/node_hardpan_small_states.png",
+    "frames": 4,
+    "order": [
+     "full",
+     "cut1",
+     "cut2",
+     "quarried"
+    ],
+    "rule": "outcrop 1000 (D51 / phase3_balance_draft.md \u00a70; size reads as richness): col 0 untouched > 2/3 \u00b7 col 1 faces cut > 1/3 \u00b7 col 2 cut deep > 0 \u00b7 col 3 quarried-out (0). Finite: no re-crust."
+   },
+   "gather": {
+    "rigger_anim": "quarry",
+    "carry": "carry_hardpan_idle / carry_hardpan_move",
+    "per_trip": 3,
+    "seconds": 4.0
+   },
+   "minimap": "ui_phase3a minimap_hardpan_bar_3x1 (pale bar)",
+   "notes": "cool pan-rock SLABS: flat pale tops, straight cut faces, sand strata bands, half-drill grooves on fresh cuts, straight top joints. Never round (rocks) and never warm/glowing (Sinter). quarried-out keeps low stubs + a straight-edged quarry scar; it is a non-blocking, non-pickable rubble decal (D49 / D68).",
+   "phase": 3,
+   "blocks_pathing": true,
+   "pickable": true,
+   "quarried": {
+    "blocks_pathing": false,
+    "pickable": false,
+    "notes": "col 3 (quarried-out) is a non-blocking, non-pickable rubble decal (D49 / D68)."
+   }
+  },
+  {
+   "id": "node_hardpan_large",
+   "kind": "resource_node",
+   "cell": [
+    128,
+    80
+   ],
+   "pivot": [
+    64,
+    48
+   ],
+   "footprint": [
+    2,
+    2
+   ],
+   "collision_radius": 1.0,
+   "size_source": "phase3_balance_draft.md \u00a70 / D51 (confirmed; 2x2 r 1.0, holds 2,000; was D46 placeholder)",
+   "states": {
+    "file": "tiles/node_hardpan/node_hardpan_large_states.png",
+    "frames": 4,
+    "order": [
+     "full",
+     "cut1",
+     "cut2",
+     "quarried"
+    ],
+    "rule": "outcrop 2000 (D51 / phase3_balance_draft.md \u00a70; size reads as richness): col 0 untouched > 2/3 \u00b7 col 1 faces cut > 1/3 \u00b7 col 2 cut deep > 0 \u00b7 col 3 quarried-out (0). Finite: no re-crust."
+   },
+   "gather": {
+    "rigger_anim": "quarry",
+    "carry": "carry_hardpan_idle / carry_hardpan_move",
+    "per_trip": 3,
+    "seconds": 4.0
+   },
+   "minimap": "ui_phase3a minimap_hardpan_bar_3x1 (pale bar)",
+   "notes": "cool pan-rock SLABS: flat pale tops, straight cut faces, sand strata bands, half-drill grooves on fresh cuts, straight top joints. Never round (rocks) and never warm/glowing (Sinter). quarried-out keeps low stubs + a straight-edged quarry scar; it is a non-blocking, non-pickable rubble decal (D49 / D68).",
+   "phase": 3,
+   "blocks_pathing": true,
+   "pickable": true,
+   "quarried": {
+    "blocks_pathing": false,
+    "pickable": false,
+    "notes": "col 3 (quarried-out) is a non-blocking, non-pickable rubble decal (D49 / D68)."
+   }
+  },
+  {
+   "id": "cairn",
+   "kind": "building",
+   "cell": [
+    160,
+    168
+   ],
+   "pivot": [
+    80,
+    120
+   ],
+   "directions": [
+    "s"
+   ],
+   "mirror": false,
+   "footprint": [
+    3,
+    3
+   ],
+   "collision_radius": 1.5,
+   "size_source": "balance_v2 \u00a72 (3x3 structures r 1.5)",
+   "anims": {
+    "idle": {
+     "file": "buildings/cairn/cairn_idle.png",
+     "frames": 2,
+     "fps": 2,
+     "loop": true,
+     "notes": "small dim beacon blink (no rays, no landing disk)"
+    },
+    "deposit": {
+     "file": "buildings/cairn/cairn_deposit.png",
+     "frames": 4,
+     "fps": 0,
+     "loop": false,
+     "state_set": "flash one frame (~0.15 s) on a Rigger deposit: col 0 Sinter (SE hopper) \u00b7 1 Hardpan (SW) \u00b7 2 Naphtha (NW) \u00b7 3 Sedge (NE)"
+    },
+    "construction": {
+     "file": "buildings/cairn/cairn_construction.png",
+     "frames": 3,
+     "fps": 0,
+     "loop": false,
+     "state_set": "show col 0/1/2 at 0-33/33-66/66-100% build progress"
+    },
+    "death": {
+     "file": "buildings/cairn/cairn_death.png",
+     "frames": 6,
+     "fps": 8,
+     "loop": false
+    }
+   },
+   "supply": 6,
+   "drop_off": {
+    "accepts": [
+     "sinter",
+     "naphtha",
+     "sedge",
+     "hardpan"
+    ],
+    "hoppers": {
+     "sinter": "SE",
+     "hardpan": "SW",
+     "naphtha": "NW",
+     "sedge": "NE"
+    }
+   },
+   "site": "fixed expansion sites only (D46); see expansion_site",
+   "notes": "lesser Stake, never a look-alike: square dressed-stone pad (Stake = octagonal plated disk), squat stepped survey cairn, one short mast with a sconce-sized beacon cage. Total height ~1/3 of the Stake; 4 drop-off hoppers rimmed in brass with a resource-tinted fill. +6 supply, lamp.",
+   "apron_note": "apron decal = 192x96 footprint diamond; the expansion_site decal sits under it",
+   "phase": 3
+  },
+  {
+   "id": "expansion_site",
+   "kind": "decal",
+   "cell": [
+    192,
+    96
+   ],
+   "pivot": [
+    96,
+    48
+   ],
+   "footprint": [
+    3,
+    3
+   ],
+   "collision_radius": null,
+   "file": "tiles/expansion_site/expansion_site_decal.png",
+   "marker": {
+    "file": "ui/ghosts/cairn_site_marker.png",
+    "cell": [
+     192,
+     96
+    ],
+    "pivot": [
+     96,
+     48
+    ],
+    "frames": 2,
+    "fps": 4,
+    "loop": true,
+    "notes": "draw ONLY while a Cairn ghost is armed (or in the Economy overlay), UI/UX 3.1. Lamp-gold diamond + corner ticks; the rally stays a cyan flag + long dashes. Non-blocking and non-pickable (D49 / D68).",
+    "pickable": false,
+    "blocks_pathing": false
+   },
+   "notes": "permanent terrain decal on each authored Cairn site: 4 bone-flag survey pegs + a scuffed sand claim diamond. Hidden under a built Cairn. Neutral (no team colour). Non-blocking and non-pickable (D49 / D68).",
+   "phase": 3,
+   "pickable": false,
+   "blocks_pathing": false
+  },
+  {
+   "id": "ui_phase3a",
+   "kind": "ui",
+   "phase": 3,
+   "notes": "Phase 3a UI parts; same rules as 'ui' (virtual px, integer scale).",
+   "parts": {
+    "command_icons_p3a": {
+     "file": "ui/icons/command_icons_phase3a.png",
+     "cell": [
+      24,
+      24
+     ],
+     "order": [
+      "derrick",
+      "cairn"
+     ],
+     "cards": {
+      "build_card_phase3a": [
+       "derrick",
+       "cairn"
+      ],
+      "derrick": [
+       "salvage"
+      ],
+      "cairn": [
+       "salvage"
+      ]
+     },
+     "notes": "Build card keys D (Derrick) / C (Cairn) per UI/UX draft; Derrick and Cairn cards show Salvage only (existing icon)."
+    },
+    "resource_icons_p3a": {
+     "file": "ui/icons/resource_icons_phase3a.png",
+     "cell": [
+      12,
+      12
+     ],
+     "order": [
+      "hardpan"
+     ],
+     "notes": "HUD slot order Sinter, Naphtha, Sedge, Hardpan (UI/UX draft \u00a72)."
+    },
+    "minimap_hardpan_bar_3x1": {
+     "file": "ui/minimap/minimap_hardpan_bar_3x1.png",
+     "cell": [
+      3,
+      1
+     ]
+    },
+    "minimap_cairn_4x4": {
+     "file": "ui/minimap/minimap_cairn_4x4.png",
+     "cell": [
+      4,
+      4
+     ]
+    },
+    "minimap_derrick_2x2": {
+     "file": "ui/minimap/minimap_derrick_2x2.png",
+     "cell": [
+      2,
+      2
+     ]
+    },
+    "minimap_cairn_site_4x4": {
+     "file": "ui/minimap/minimap_cairn_site_4x4.png",
+     "cell": [
+      4,
+      4
+     ]
+    },
+    "derrick_work_point": {
+     "file": "ui/hud/derrick_work_point.png",
+     "cell": [
+      9,
+      5
+     ],
+     "pivot": [
+      4,
+      2
+     ],
+     "notes": "drawn at each derrick.work_points px while the Derrick is selected"
+    }
+   }
+  },
+  {
+   "id": "ledger",
+   "kind": "building",
+   "cell": [
+    160,
+    168
+   ],
+   "pivot": [
+    80,
+    120
+   ],
+   "directions": [
+    "s"
+   ],
+   "mirror": false,
+   "footprint": [
+    3,
+    3
+   ],
+   "collision_radius": 1.5,
+   "size_source": "balance_v2 \u00a72 (3x3 structures r 1.5; Ledger / Pit / Yard / Range / Cairn class)",
+   "anims": {
+    "idle": {
+     "file": "buildings/ledger/ledger_idle.png",
+     "frames": 2,
+     "fps": 2,
+     "loop": true,
+     "notes": "slow status blink: retort sight windows flip hot/ember, slit windows alternate, 2 px glint on the shard facet (f1); optic lens stays lit (no beacon, no halo)"
+    },
+    "construction": {
+     "file": "buildings/ledger/ledger_construction.png",
+     "frames": 3,
+     "fps": 0,
+     "loop": false,
+     "state_set": "show col 0/1/2 at 0-33/33-66/66-100% build progress"
+    },
+    "death": {
+     "file": "buildings/ledger/ledger_death.png",
+     "frames": 6,
+     "fps": 8,
+     "loop": false
+    }
+   },
+   "lore": "Assay hall that gates Lens; research opens later.",
+   "gates": "lens",
+   "research": {
+    "status": "opens in 3B (single-slot, 'Research busy')",
+    "art": "no research / produce loop yet; add 'research' 4@6 in 3B only if Ryan approves (art_needs asks for one)"
+   },
+   "build": {
+    "ghost": "3x3 ghost = tint idle f0 (or construction col 0 while building) green/red ~50%; no dedicated ghost sprite needed (see specialists/phase3a_art_delta.md); hover outline = alpha mask, single outer contour",
+    "icon": "ui_phase3a_ledger.parts.command_icon_ledger (24x24)",
+    "minimap": "ui_phase3a_ledger.parts.minimap_ledger_3x3",
+    "hotkey": "L (GDD build menu)"
+   },
+   "states_note": "no damaged / fog / locked sprites, same as Derrick and Cairn: the engine tints the idle frame for fog and uses the Stake/Yard HP-bar rule for damage. Debris, fire and smoke exist on death frames only.",
+   "pick": "binary alpha, every non-death frame is one 8-connected component, no detached pixels; pivot = footprint centre (80,120); visual base ~38 px south of pivot (south half of the 3x3 diamond is 48).",
+   "notes": "pale-stone assay hall: peaked roof (ridge along v, gable end and an open bay face SW / +v, the lit front), one precursor shard on a brass-topped plinth in the bay (#F4D8FF facets, wine cyst-stained base) behind a front bench with assay scales and sample trays, a sample hopper (sand ore) feeding the wall and a retort with sight windows on the SE flank, a small yoked optic housing with a cyan lens disc on the ridge (hint at Lens tech). Silhouette: broad low gable + lens barrel, ~46 px tall at 1x, about a quarter of the Stake's height and clearly different from the Cairn (square pad + stepped cairn + mast). No silos, no beacon bloom, no lamp-gold, no Sinter rust, no copper.",
+   "apron_note": "apron decal = 192x96 footprint diamond (engine); model mass scaled 0.80 like the Yard/Cairn",
+   "phase": 3,
+   "addendum": "phase3a-2"
+  },
+  {
+   "id": "ui_phase3a_ledger",
+   "kind": "ui",
+   "phase": 3,
+   "addendum": "phase3a-2",
+   "notes": "Phase 3a addendum UI parts for the Ledger; same rules as 'ui' (virtual px, integer scale).",
+   "parts": {
+    "command_icon_ledger": {
+     "file": "ui/icons/command_icons_phase3a_ledger.png",
+     "cell": [
+      24,
+      24
+     ],
+     "order": [
+      "ledger"
+     ],
+     "cards": {
+      "build_card_phase3a": [
+       "ledger"
+      ],
+      "ledger": [
+       "salvage"
+      ]
+     },
+     "notes": "Build card key L; the Ledger card shows Salvage only until 3B research opens (Drills / Schemas)."
+    },
+    "minimap_ledger_3x3": {
+     "file": "ui/minimap/minimap_ledger_3x3.png",
+     "cell": [
+      3,
+      3
+     ],
+     "notes": "own 3x3 structure: team square + pearl-facet centre pixel"
+    }
+   }
+  },
+  {
+   "id": "bug_fray",
+   "kind": "enemy",
+   "cell": [
+    12,
+    16
+   ],
+   "pivot": [
+    6,
+    13
+   ],
+   "directions": [
+    "s",
+    "se",
+    "e",
+    "ne",
+    "n"
+   ],
+   "mirror": true,
+   "footprint": null,
+   "collision_radius": 0.2,
+   "size_source": "collision_radius 0.2: Balance to confirm (D73; specialists/phase3a_balance_delta.md \u00a77(b)2 lists HP 12, damage 3, radius 0.2, speed 4.0, same cooldown and wind-up as the Burr). Not derived from sprite size. (The balance doc still uses the old working name Burrlet.)",
+   "stats_ref": "D73 / phase3a_balance_delta.md \u00a77 (the balance doc still says Burrlet): HP 12, damage 3, speed 4.0, same cooldown and wind-up as the Burr; two Frays replace one Burr slot, spawned in pairs",
+   "display_name": {
+    "final": "Fray",
+    "note": "name final per Ryan; ids stay bug_fray"
+   },
+   "anims": {
+    "idle": {
+     "file": "units/bug_fray/bug_fray_idle.png",
+     "frames": 2,
+     "fps": 6,
+     "loop": true
+    },
+    "move": {
+     "file": "units/bug_fray/bug_fray_move.png",
+     "frames": 4,
+     "fps": 14,
+     "loop": true
+    },
+    "attack": {
+     "file": "units/bug_fray/bug_fray_attack.png",
+     "frames": 3,
+     "fps": 14,
+     "loop": false,
+     "event_frame": 1
+    },
+    "death": {
+     "file": "units/bug_fray/bug_fray_death.png",
+     "frames": 3,
+     "fps": 12,
+     "loop": false
+    }
+   },
+   "mirror_map": {
+    "sw": "se",
+    "w": "e",
+    "nw": "ne"
+   },
+   "notes": "Fray (name final), the swarm enemy. Lore: a walking tassel of loose fibrin filaments that never wound into a Burr's legs; one Burr-sized cord frays into two tassels, so they spawn in pairs. Drawn as a small wound knot (6x5 px core with a wrap band, a looped top cord and a rust bead on the front, the Burr's head keratin) with 6 trailing 1 px filaments as legs that splay and whip while it scuttles, sweep back behind the travel direction on the side views, tuck then lash forward on attack, and unravel into loose fibres on death. About 60% of a Burr: cell 12x16 / pivot 6,13 (Burr 16x20 / 8,17; ground point 3 px above the cell bottom in both), knot 6x5, whole sprite 10-12 x 13 px vs the Burr's 16 x 12. Same 5 drawn facings + mirror flag, same anims, frame counts, fps and event frame as the Burr (idle 2@6, move 4@14, attack 3@14 loop=false event 1, death 3@12 loop=false). D76: raw coral / flayed fibrin family (#7C1E22 #E05030 #FF8A5A #FFD6B8) with the shared enemy outline, keratin wound bead and bone; silhouettes unchanged; (live palette was the Burr's wine / rose). Binary alpha. Pick-clean (D58/D60/D68): every idle / move / attack frame and death f0-f1 is ONE 8-connected blob (each filament starts inside the knot, no detached pixels); death f2 holds the only debris (loose fibres on the ground, not pickable once dead). FX reuse (no new FX drawn): spawn fx_burr_claw on attack frame 1 at the target (scale to ~0.75 if it overpowers a 12 px body); fx_stain_burr on death f2 is OPTIONAL at swarm counts (273 bodies at W10): use a smaller / shared stain or skip it and cap stains, engine call. Spawn in pairs 0.45 tile apart (two bodies at collision_radius 0.2 do not overlap); the 28x28 px minimum click pad applies per body, so overlapping pads in a clump should resolve to the front-most (largest pivot y) body.",
+   "phase": 3,
+   "addendum": "phase3a-fray",
+   "palette_family": {
+    "family": "Fray  - raw coral / flayed fibrin (pale tips) | #7C1E22 #E05030 #FF8A5A #FFD6B8 (plates #4A2A10 #8A5418)",
+    "status": "D76 approved recolour",
+    "shared": "shared enemy identity: outline #2A0C1A, wound accent #7A3A1A/#C88050 (keratin: head, claws, blades, bead), bone #E6DCC4, ground ichor #6A1838"
+   }
   }
  ],
  "facing_mode": "5mirror"

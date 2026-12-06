@@ -4,6 +4,7 @@ import buildingsJson from '../data/buildings.json';
 import commandsJson from '../data/commands.json';
 import mapJson from '../data/map.json';
 import phase2Json from '../data/phase2.json';
+import phase3Json from '../data/phase3a.json';
 import resourcesJson from '../data/resources.json';
 import simJson from '../data/sim.json';
 import soundsJson from '../data/sounds.json';
@@ -49,11 +50,21 @@ export interface UnitDef {
   windup?: number;
   /** How long the attack picture lasts, in ticks. It does not delay the next shot or movement. */
   backswing?: number;
+  minRange?: number;
+  structureBonus?: number;
+  shellSpeed?: number;
+  deployTicks?: number;
+  deadZone?: number;
+  standIn?: string;
+  mass?: number;
+  costS?: number;
+  bounty?: number;
 }
 
 export interface TrainDef {
   unit: string;
   cost: number;
+  costN?: number;
   time: number;
   command: string;
 }
@@ -131,6 +142,7 @@ export interface GameData {
   sim: typeof simJson;
   resources: typeof resourcesJson;
   phase2: typeof phase2Json;
+  phase3: typeof phase3Json;
   units: Record<string, UnitDef>;
   stake: StakeDef;
   structures: Record<string, StructureDef>;
@@ -218,6 +230,7 @@ export function loadGameData(): GameData {
     stake,
     structures: buildingsJson.structures as unknown as Record<string, StructureDef>,
     phase2: phase2Json,
+    phase3: phase3Json,
     spawner: {
       firstDelayTicks: Math.round(spawnerJson.firstDelaySeconds * hz),
       intervalTicks: Math.round(spawnerJson.intervalSeconds * hz),

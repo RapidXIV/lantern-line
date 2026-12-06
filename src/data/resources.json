@@ -9,5 +9,5 @@
   "standOff": 0.24,
   "arriveSlack": 0.06,
   "switchDistance": 1,
-  "nodes": ["seam", "thicket"]
+  "nodes": ["seam", "thicket", "vent", "hardpan"]
 }
