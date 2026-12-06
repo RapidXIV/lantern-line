@@ -60,7 +60,7 @@ export interface ProdItem {
 }
 
 export interface SimEvent {
-  kind: 'sound' | 'alert' | 'tracer' | 'stake-lost' | 'supply-full';
+  kind: 'sound' | 'alert' | 'tracer' | 'stake-lost' | 'supply-full' | 'shot';
   id: string;
   x: number;
   y: number;
@@ -243,6 +243,22 @@ export interface Entity {
   resource: string;
   /** How many Riggers may work this node at once. */
   workMax: number;
+  /** Tick this Rigger started waiting for a free swing. */
+  waitSince: number;
+  /** Ticks with no gather progress. The watchdog reads this. */
+  gatherStill: number;
+  /** Last gather snapshot, so a real change resets the watchdog. */
+  gatherKey: string;
+  /** True while a gather job is stuck long enough to show on the idle chip. */
+  stalled: boolean;
+  /** How many loads this Rigger has dropped off. */
+  drops: number;
+  /** Tick the current swing's wind-up began. -1 when no swing is playing. */
+  swingStart: number;
+  /** Tick the damage of the current swing lands. */
+  swingHit: number;
+  /** Who this swing is aimed at. Facing and the lunge read this. */
+  swingTarget: number;
 }
 
 export type PlayerCommand =
@@ -270,6 +286,14 @@ export interface CreateOptions {
   /** One seam and exactly this many Riggers. Spawner stays off. */
   miningRiggers?: number;
   enableSpawner?: boolean;
+  /** Start as if waves before this one were already cleared. 0 leaves the normal opener. */
+  startWave?: number;
+  /** Override the starting Sinter. Omit to use the data file. */
+  startSinter?: number;
+  /** Override the starting Naphtha. Omit to use the map. */
+  startNaphtha?: number;
+  /** Multiplies the opener, the calm, and a skipped-wave prep. */
+  calmScale?: number;
 }
 
 interface IncomingPath {
@@ -351,6 +375,13 @@ export class World {
   notice = '';
   /** How many Riggers were idle long enough the last time we said so. */
   idleAlerted = 0;
+  /** Times the gather watchdog had to re-issue a job. Tests expect zero. */
+  gatherStalls = 0;
+  /** One line per pulse, so a wave test can check who spawned where. */
+  readonly spawnLog: { wave: number; pulse: number; counts: Record<string, number>; hp: number }[] = [];
+  /** First bug of this wave, for the intercept note. */
+  firstSpawn: { x: number; y: number; wave: number } | null = null;
+  private calmScale = 1;
 
   private readonly rng: () => number;
   private readonly enableSpawner: boolean;
@@ -366,7 +397,7 @@ export class World {
   private readonly spawnQueue: string[] = [];
   /** Bodies the next pulses have not released yet. */
   private readonly pulseQueue: string[] = [];
-  private readonly shells: { x: number; y: number; tx: number; ty: number; damage: number; bonus: number; left: number }[] = [];
+  readonly shells: { x: number; y: number; tx: number; ty: number; damage: number; bonus: number; left: number; sx: number; sy: number }[] = [];
   /** Splash rings the view draws for a moment. */
   readonly impacts: { x: number; y: number; until: number }[] = [];
   private cairnAlarm = new Map<number, number>();
@@ -384,13 +415,19 @@ export class World {
     this.enemyCost.fill(data.phase3.pathOpen);
     this.elevation = new Uint8Array(this.width * this.height);
     this.fog = new Uint8Array(this.width * this.height);
-    this.sinter = data.resources.start;
+    this.sinter = opts.startSinter ?? data.resources.start;
     this.sedge = data.phase2.sedgeStart;
-    this.naphtha = data.map.startNaphtha ?? data.phase2.naphthaStart;
+    this.naphtha = opts.startNaphtha ?? data.map.startNaphtha ?? data.phase2.naphthaStart;
     this.naphthaSeen = this.naphtha > 0;
     this.rng = makeRng(opts.seed ?? 1);
     this.enableSpawner = opts.enableSpawner !== false && opts.miningRiggers === undefined;
-    this.nextPackTick = Math.round(data.phase2.waves.firstCalmSeconds * data.sim.tickHz);
+    this.calmScale = opts.calmScale && opts.calmScale > 0 ? opts.calmScale : 1;
+    const opener = opts.startWave && opts.startWave > 1 ? data.phase3.prepCalmSeconds : data.phase2.waves.firstCalmSeconds;
+    this.nextPackTick = Math.round(opener * this.calmScale * data.sim.tickHz);
+    if (opts.startWave && opts.startWave > 1) {
+      this.nextPack = Math.floor(opts.startWave);
+      this.wavesCleared = this.nextPack - 1;
+    }
     this.buildTerrain(opts.miningRiggers !== undefined);
     const [sx, sy] = data.map.stakeTile;
     const fw = data.stake.footprint[0];
@@ -425,7 +462,8 @@ export class World {
         if (this.stake) this.setGoal(bug, this.stake.x, this.stake.y);
       }
     }
-    this.announceWelts();
+      this.announceWelts();
+    this.rallyOnHomeSeam();
     this.updateFog();
   }
 
@@ -792,6 +830,14 @@ export class World {
       lifeLeft: 0,
       resource: '',
       workMax: 1,
+      waitSince: 0,
+      gatherStill: 0,
+      gatherKey: '',
+      stalled: false,
+      drops: 0,
+      swingStart: -1,
+      swingHit: -1,
+      swingTarget: 0,
     };
   }
 
@@ -1008,6 +1054,7 @@ export class World {
         const count = Math.max(0, Math.floor(cmd.count));
         let accepted = 0;
         let refused = false;
+        let blocked = false;
         for (let n = 0; n < count; n++) {
           if (bucket.length >= this.data.sim.productionQueueMax) break;
           if (sinter < train.cost) {
@@ -1015,13 +1062,10 @@ export class World {
             refused = true;
             break;
           }
-          const elsewhere = this.entities.reduce((sum, entity) => sum + (entity === host ? 0 : entity.queue.length), 0);
-          const queued = (onStake ? bucket.length : queue.length + bucket.length) + elsewhere;
-          if (this.supplyUsed() + queued >= this.supplyCap()) {
-            if (commit) this.say(this.data.strings.supplyBlocked);
+          if (this.supplyUsed() >= this.supplyCap()) {
+            if (commit && accepted === 0) this.say(this.data.strings.supplyBlocked);
             announced = true;
-            refused = true;
-            break;
+            blocked = true;
           }
           const naphthaCost = train.costN ?? 0;
           if (naphtha < naphthaCost) {
@@ -1034,7 +1078,7 @@ export class World {
           bucket.push({ unit: train.unit, remaining: train.time, total: train.time, cost: train.cost, costN: naphthaCost });
           accepted++;
         }
-        if (commit && accepted > 0 && !refused) this.notice = '';
+        if (commit && accepted > 0 && !refused && !blocked) this.notice = '';
       } else if (cmd.kind === 'cancel') {
         const host = cmd.buildingId ? this.index.get(cmd.buildingId) : undefined;
         // A preview must not remove the icon before the tick commits the refund.
@@ -1093,7 +1137,11 @@ export class World {
       if (e.kind !== 'rigger' && e.kind !== 'carbine' && e.kind !== 'gaff' && e.kind !== 'mortar' && e.kind !== 'sighter') continue;
       if (e.team !== 'player') continue;
       if (e.kind === 'mortar' && order.type === 'attack') {
-        this.say(e.deployState === 'deployed' ? this.data.strings.mortarAuto : this.data.strings.notDeployed);
+        if (e.deployState === 'deployed') this.say(this.data.strings.mortarAuto);
+        else if (e.deployState === 'mobile') {
+          this.beginChannel(e, 'deploying');
+          e.targetId = order.targetId;
+        }
         continue;
       }
       units.push(e);
@@ -1305,6 +1353,8 @@ export class World {
     if (order.type === 'move' || order.type === 'attackMove' || order.type === 'patrol' || order.type === 'gather' || order.type === 'return' || order.type === 'repair') {
       u.windup = 0;
       u.backswing = 0;
+      u.swingStart = -1;
+      u.swingHit = -1;
       u.braced = false;
       u.braceLeft = 0;
       u.armor = u.baseArmor;
@@ -1345,8 +1395,9 @@ export class World {
       }
       u.job = 'toSeam';
       u.seamId = order.seamId;
+      u.gatherStill = 0;
       if (seam) {
-        const c = this.contact(u.x, u.y, seam, u.radius, this.data.resources.standOff);
+        const c = this.gatherStand(u.x, u.y, seam, u.radius);
         this.setGoal(u, c.x, c.y);
       }
     } else if (order.type === 'return') {
@@ -1439,7 +1490,7 @@ export class World {
       this.fighting = false;
       this.waveRoster = null;
       this.nextPack += 1;
-      this.nextPackTick = this.tickCount + this.secs(this.data.phase2.waves.calmSeconds);
+      this.nextPackTick = this.tickCount + this.secs(this.data.phase2.waves.calmSeconds * this.calmScale);
       this.announceWelts();
     }
   }
@@ -1650,6 +1701,9 @@ export class World {
       this.stepJob(u);
     }
     for (const u of this.entities) {
+      if (!u.dead && u.kind === 'rigger') this.watchGather(u);
+    }
+    for (const u of this.entities) {
       if (!u.wander || u.dead || u.orders.length > 0 || u.hasGoal) continue;
       const ang = this.rng() * Math.PI * 2;
       const dist = 3 + this.rng() * 8;
@@ -1680,23 +1734,20 @@ export class World {
     }
     if (u.job === 'toSeam' && seam) {
       if (this.atResource(u, seam)) {
-        const miner = this.minersOn(seam.id, u.id) >= (seam.workMax || 1);
-        if (miner) {
+        if (!this.takeMineSlot(u, seam)) {
           const alt = this.freeSeamNear(seam, u.id);
-          if (alt) {
+          if (alt && this.minersOn(seam.id, u.id) >= (seam.workMax || 1)) {
             u.seamId = alt.id;
             u.orders[0] = { ...(u.orders[0] ?? { type: 'gather', targetId: 0, queue: false }), type: 'gather', seamId: alt.id, x: alt.x, y: alt.y };
-            const c = this.contact(u.x, u.y, alt, u.radius, this.data.resources.standOff);
-            this.setGoal(u, c.x, c.y);
+            const stand = this.gatherStand(u.x, u.y, alt, u.radius);
+            this.setGoal(u, stand.x, stand.y);
             return;
           }
-          u.job = 'waiting';
-          u.hasGoal = false;
-          u.vx = 0;
-          u.vy = 0;
-          u.ignoreCollision = true;
-          u.pushImmune = true;
-        } else this.beginMine(u);
+          this.parkWait(u);
+        }
+      } else if (!u.hasGoal) {
+        const stand = this.gatherStand(u.x, u.y, seam, u.radius);
+        if (Math.hypot(stand.x - u.x, stand.y - u.y) > 0.2) this.setGoal(u, stand.x, stand.y);
       }
       return;
     }
@@ -1705,7 +1756,7 @@ export class World {
       u.pushImmune = true;
       u.vx = 0;
       u.vy = 0;
-      if (this.minersOn(seam.id, u.id) < (seam.workMax || 1)) this.beginMine(u);
+      if (!this.takeMineSlot(u, seam)) this.parkWait(u);
       return;
     }
     if (u.job === 'mining' && seam) {
@@ -1731,7 +1782,7 @@ export class World {
         const drop = this.nearestDropoff(u);
         if (drop) {
           u.dropId = drop.id;
-          const c = this.contact(u.x, u.y, drop, u.radius, this.data.resources.standOff);
+          const c = this.gatherStand(u.x, u.y, drop, u.radius);
           this.setGoal(u, c.x, c.y);
         }
       }
@@ -1750,6 +1801,9 @@ export class World {
         u.vy = 0;
         u.ignoreCollision = true;
         u.pushImmune = true;
+      } else if (!u.hasGoal) {
+        const stand = this.gatherStand(u.x, u.y, drop, u.radius);
+        if (Math.hypot(stand.x - u.x, stand.y - u.y) > 0.2) this.setGoal(u, stand.x, stand.y);
       }
       return;
     }
@@ -1772,11 +1826,164 @@ export class World {
         const next = this.index.get(u.seamId);
         if (next && !next.dead && next.seamAmount > 0) {
           u.job = 'toSeam';
-          const c = this.contact(u.x, u.y, next, u.radius, this.data.resources.standOff);
+          const c = this.gatherStand(u.x, u.y, next, u.radius);
           this.setGoal(u, c.x, c.y);
         } else this.retargetSeam(u);
       }
     }
+  }
+
+  /** A stand point that is close enough to work. A nudged point past the seam is rejected. */
+  private gatherStand(fromX: number, fromY: number, target: Entity, selfR: number): { x: number; y: number } {
+    const gap = this.data.resources.standOff;
+    const allow = gap + this.data.resources.arriveSlack;
+    const dist = target.radius + selfR + gap;
+    const base = Math.atan2(fromY - target.y, fromX - target.x);
+    const clear = (x: number, y: number) => this.bodyClear(x, y, selfR);
+    let fallback: { x: number; y: number } | null = null;
+    let fallbackGap = Infinity;
+    for (let i = 0; i < 24; i++) {
+      const step = Math.ceil(i / 2);
+      const sign = i % 2 === 0 ? 1 : -1;
+      const ang = base + sign * step * (Math.PI / 12);
+      const x = target.x + Math.cos(ang) * dist;
+      const y = target.y + Math.sin(ang) * dist;
+      if (!clear(x, y)) continue;
+      const here = edgeGap(x, y, selfR, target.x, target.y, target.radius);
+      if (here < fallbackGap) {
+        fallbackGap = here;
+        fallback = { x, y };
+      }
+      if (here <= allow + 1e-6) return { x, y };
+    }
+    return fallback ?? this.contact(fromX, fromY, target, selfR, gap);
+  }
+
+  private bodyClear(x: number, y: number, selfR: number): boolean {
+    const radius = Math.min(Math.max(0.05, selfR * 0.85), this.data.sim.pathRadiusCap);
+    return !circleBlocked(this.grid, this.width, this.height, x, y, radius);
+  }
+
+  /** The longest-waiting Rigger takes the swing. A fresh arrival yields to them. */
+  private takeMineSlot(u: Entity, seam: Entity): boolean {
+    if (this.minersOn(seam.id, u.id) >= (seam.workMax || 1)) return false;
+    if (u.job !== 'waiting' && this.hasWaiter(seam.id, u.id)) return false;
+    if (u.job === 'waiting' && this.olderWaiter(seam.id, u)) return false;
+    this.beginMine(u);
+    return true;
+  }
+
+  private hasWaiter(seamId: number, except: number): boolean {
+    for (const e of this.entities) {
+      if (e.dead || e.id === except) continue;
+      if (e.seamId === seamId && e.job === 'waiting') return true;
+    }
+    return false;
+  }
+
+  private olderWaiter(seamId: number, self: Entity): boolean {
+    for (const e of this.entities) {
+      if (e.dead || e === self || e.seamId !== seamId || e.job !== 'waiting') continue;
+      if (e.waitSince < self.waitSince) return true;
+    }
+    return false;
+  }
+
+  private parkWait(u: Entity): void {
+    if (u.job !== 'waiting') u.waitSince = this.tickCount;
+    u.job = 'waiting';
+    u.hasGoal = false;
+    u.vx = 0;
+    u.vy = 0;
+    u.ignoreCollision = true;
+    u.pushImmune = true;
+  }
+
+  /** Re-issue gather when a Rigger has made no progress. A full queue is not a stall. */
+  private watchGather(u: Entity): void {
+    if (u.job === 'none' || u.job === 'repair') {
+      u.gatherStill = 0;
+      u.stalled = false;
+      return;
+    }
+    const seam = this.index.get(u.seamId);
+    const queued = u.job === 'waiting' && !!seam && this.minersOn(seam.id, u.id) >= (seam.workMax || 1);
+    const key = `${u.job}|${u.cargo}|${u.jobTimer}|${u.hasGoal ? 1 : 0}|${Math.round(u.x * 20)}|${Math.round(u.y * 20)}`;
+    if (queued || key !== u.gatherKey) {
+      u.gatherKey = key;
+      u.gatherStill = 0;
+      u.stalled = false;
+      return;
+    }
+    u.gatherStill++;
+    const showAt = Math.round(this.data.sim.stallChipSeconds * this.data.sim.tickHz);
+    u.stalled = u.gatherStill >= showAt;
+    const limit = Math.max(1, Math.round(this.data.sim.gatherWatchdogSeconds * this.data.sim.tickHz));
+    if (u.gatherStill < limit) return;
+    u.gatherStill = 0;
+    u.stalled = false;
+    this.gatherStalls++;
+    if (typeof process !== 'undefined' && process.env.NODE_ENV === 'development') {
+      console.info(`gather watchdog rigger ${u.id} job ${u.job}`);
+    }
+    this.reissueGather(u);
+  }
+
+  private reissueGather(u: Entity): void {
+    const current = this.index.get(u.seamId);
+    const resource = current?.resource || (current?.kind === 'thicket' ? 'sedge' : 'sinter');
+    const next = current && !current.dead && current.seamAmount > 0 ? current : this.nearestNode(u, resource);
+    if (!next) {
+      u.job = 'none';
+      u.orders = [];
+      u.hasGoal = false;
+      return;
+    }
+    const order: Order = { type: 'gather', x: next.x, y: next.y, targetId: 0, seamId: next.id };
+    u.orders = [order];
+    this.startOrder(u, order);
+  }
+
+  /** The Stake rally starts on the nearest home Sinter seam. The player can still move it. */
+  private rallyOnHomeSeam(): void {
+    const stake = this.stake;
+    if (!stake) return;
+    let best: Entity | null = null;
+    let bestD = Infinity;
+    for (const seam of this.entities) {
+      if (seam.kind !== 'seam' || seam.dead || seam.seamAmount <= 0) continue;
+      const dist = Math.hypot(seam.x - stake.x, seam.y - stake.y);
+      if (dist < bestD) {
+        bestD = dist;
+        best = seam;
+      }
+    }
+    if (!best) return;
+    stake.hasRally = true;
+    stake.rallyX = best.x;
+    stake.rallyY = best.y;
+    stake.rallySeam = best.id;
+    this.rallyX = best.x;
+    this.rallyY = best.y;
+    this.rallySeam = best.id;
+    this.hasRally = true;
+    this.rallySetTick = -100000;
+  }
+
+  /** Drop the newest queued unit in each of these buildings. */
+  cancelNewest(ids: number[]): void {
+    for (const id of ids) {
+      const entity = this.index.get(id);
+      if (!entity || entity.dead) continue;
+      const queue = entity.kind === 'stake' ? this.production : entity.queue;
+      if (queue.length === 0) continue;
+      this.issueCancel(undefined, entity.kind === 'stake' ? 0 : entity.id);
+    }
+  }
+
+  /** Bodies still waiting to walk on, including the ones held for the cap. */
+  wavePending(): number {
+    return this.spawnQueue.length + this.pulseQueue.length;
   }
 
   private beginMine(u: Entity): void {
@@ -1811,7 +2018,7 @@ export class World {
     u.seamId = best.id;
     u.job = 'toSeam';
     if (u.orders[0]) u.orders[0] = { ...u.orders[0], seamId: best.id, x: best.x, y: best.y };
-    const c = this.contact(u.x, u.y, best, u.radius, this.data.resources.standOff);
+    const c = this.gatherStand(u.x, u.y, best, u.radius);
     this.setGoal(u, c.x, c.y);
   }
 
@@ -1869,13 +2076,13 @@ export class World {
     let resting = 0;
     for (const u of this.entities) {
       if (u.dead || u.kind !== 'rigger') continue;
-      const idle = u.job === 'none' && u.orders.length === 0 && !u.hold && !u.hasGoal;
+      const idle = (u.job === 'none' && u.orders.length === 0 && !u.hold && !u.hasGoal) || u.stalled;
       if (!idle) {
         u.idleTicks = 0;
         continue;
       }
       u.idleTicks++;
-      if (u.idleTicks >= alertAt) resting++;
+      if (u.stalled || u.idleTicks >= alertAt) resting++;
     }
     if (resting > this.idleAlerted) {
       this.idleAlerted = resting;
@@ -1958,7 +2165,12 @@ export class World {
       const wind = Math.max(0, u.windupMax);
       if (u.cooldown > wind) continue;
       if (wind <= 0) this.commitShot(u, target);
-      else u.windup = u.cooldown > 0 ? u.cooldown : wind;
+      else {
+        u.windup = u.cooldown > 0 ? u.cooldown : wind;
+        u.swingStart = this.tickCount;
+        u.swingHit = this.tickCount + u.windup;
+        u.swingTarget = target.id;
+      }
     }
   }
 
@@ -1972,7 +2184,8 @@ export class World {
     }
     if (u.weapon === 'blast') {
       const travel = Math.max(1, Math.round((Math.hypot(target.x - u.x, target.y - u.y) / Math.max(0.1, u.shellSpeed)) * this.data.sim.tickHz));
-      this.shells.push({ x: u.x, y: u.y, tx: target.x, ty: target.y, damage: u.damage, bonus: u.structureBonus, left: travel });
+      this.shells.push({ x: u.x, y: u.y, sx: u.x, sy: u.y, tx: target.x, ty: target.y, damage: u.damage, bonus: u.structureBonus, left: travel });
+      this.events.push({ kind: 'shot', id: 'mortar', x: u.x, y: u.y, text: String(target.id), fx: u.x, fy: u.y, tx: target.x, ty: target.y });
       this.sound('weapon.mortar.fire', u.x, u.y);
       u.cooldown = u.attackInterval;
       u.backswing = u.backswingMax;
@@ -1983,6 +2196,17 @@ export class World {
     const reach = u.range + this.data.sim.whiffExtra;
     const landed = !melee || inWeaponRange(u.x, u.y, u.radius, target.x, target.y, target.radius, reach);
     if (landed) this.applyHit(u, target, u.damage);
+    this.events.push({
+      kind: 'shot',
+      id: u.kind,
+      x: u.x,
+      y: u.y,
+      text: landed ? String(target.id) : '',
+      fx: u.x,
+      fy: u.y,
+      tx: target.x,
+      ty: target.y,
+    });
     if (landed && u.cleave > 0) {
       for (const other of this.entities) {
         if (other === target || other.dead || other.team === u.team || other.team === 'neutral') continue;
@@ -2487,9 +2711,9 @@ export class World {
         continue;
       }
       let desired = u.facing;
-      const target = this.index.get(u.targetId);
-      if (target && !target.dead && (u.wantsStop || u.attackTick === this.tickCount)) {
-        desired = screenAngle(target.x - u.x, target.y - u.y);
+      const aimed = this.index.get(u.swingTarget) ?? this.index.get(u.targetId);
+      if (aimed && !aimed.dead && (u.windup > 0 || u.backswing > 0 || u.attackTick === this.tickCount || u.wantsStop)) {
+        desired = screenAngle(aimed.x - u.x, aimed.y - u.y);
       } else if (Math.hypot(u.vx, u.vy) > 0.15) {
         desired = screenAngle(u.vx, u.vy);
       }
@@ -2497,7 +2721,7 @@ export class World {
       if (u.job === 'repair') u.anim = 'repair';
       else if (u.braced || u.braceLeft > 0) u.anim = 'brace';
       else if (u.job === 'mining' || u.job === 'dropping') u.anim = u.cargoKind === 'sedge' || this.index.get(u.seamId)?.kind === 'thicket' ? 'gather_sedge' : 'mine';
-      else if (u.attackTick === this.tickCount && Math.hypot(u.vx, u.vy) < u.speed * 0.45) u.anim = 'attack';
+      else if ((u.windup > 0 || u.backswing > 0 || u.attackTick === this.tickCount) && Math.hypot(u.vx, u.vy) < u.speed * 0.45) u.anim = 'attack';
       else if (Math.hypot(u.vx, u.vy) > 0.2 || u.hasGoal) u.anim = u.cargo > 0 ? this.carryAnim(u, true) : 'move';
       else u.anim = u.cargo > 0 ? this.carryAnim(u, false) : 'idle';
     }
@@ -3379,7 +3603,9 @@ export class World {
     if (this.pulsesDone < this.pulseCount && this.tickCount >= this.nextPulseTick && this.pulseQueue.length > 0) {
       const left = this.pulseCount - this.pulsesDone;
       const take = Math.ceil(this.pulseQueue.length / left);
-      this.spawnQueue.push(...this.pulseQueue.splice(0, take));
+      const group = this.pulseQueue.splice(0, take);
+      this.notePulse(group);
+      this.spawnQueue.push(...group);
       this.pulsesDone++;
       this.nextPulseTick += this.secs(this.data.phase3.pulseGapSeconds);
     }
@@ -3404,6 +3630,24 @@ export class World {
     if (kind === 'fray') this.sound('unit.fray.hiss', unit.x, unit.y);
     else if (kind === 'burr') this.sound('unit.burr.hiss', unit.x, unit.y);
     if (this.stake) this.setGoal(unit, this.stake.x, this.stake.y);
+    if (!this.firstSpawn) this.firstSpawn = { x: unit.x, y: unit.y, wave: this.waveRoster?.wave ?? this.nextPack };
+  }
+
+  /** Remember who left in this pulse, and say so while developing. */
+  private notePulse(group: string[]): void {
+    const counts: Record<string, number> = {};
+    let hp = 0;
+    for (const kind of group) {
+      counts[kind] = (counts[kind] ?? 0) + 1;
+      const def = this.data.units[kind] ?? this.data.units[kind === 'scuteHardened' ? 'scute' : kind];
+      hp += def?.hp ?? 0;
+    }
+    const wave = this.waveRoster?.wave ?? this.nextPack;
+    const row = { wave, pulse: this.pulsesDone + 1, counts, hp };
+    this.spawnLog.push(row);
+    if (typeof process !== 'undefined' && process.env.NODE_ENV === 'development') {
+      console.info(`wave ${row.wave} pulse ${row.pulse} hp ${row.hp} ${JSON.stringify(counts)}`);
+    }
   }
 
   private announceWelts(): void {
@@ -3658,7 +3902,10 @@ export class World {
       this.gained += amount;
       this.sound('env.sinter.deposit', unit.x, unit.y);
     }
-    if (amount > 0) this.deliveries.push({ tick: this.tickCount, resource: kind || 'sinter', amount });
+    if (amount > 0) {
+      unit.drops++;
+      this.deliveries.push({ tick: this.tickCount, resource: kind || 'sinter', amount });
+    }
   }
 
   /** Naphtha or Hardpan gained per minute over the rolling window. */
@@ -3790,6 +4037,7 @@ export class World {
         { armor: enemy.armor, armorType: enemy.armorType },
       );
       if (enemy.hp <= 0) this.kill(enemy);
+      this.events.push({ kind: 'shot', id: 'splash', x: enemy.x, y: enemy.y, text: String(enemy.id), fx: x, fy: y, tx: enemy.x, ty: enemy.y });
     }
   }
 

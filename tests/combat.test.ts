@@ -64,7 +64,7 @@ describe('production refund', () => {
     expect(world.production[0].remaining).toBeLessThan(269);
     world.issueCancel(0);
     world.tick();
-    expect(world.sinter).toBe(200);
+    expect(world.sinter).toBe(300);
     expect(world.production).toHaveLength(0);
   });
 });

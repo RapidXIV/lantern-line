@@ -8,7 +8,9 @@ import { World } from '../src/sim/world';
 describe('rally marker', () => {
   it('appears when a rally is set, pulses, and hides when the Stake is not selected', () => {
     const world = new World(loadGameData(), { seed: 1, enableSpawner: false });
-    expect(world.rallyMarker(true)).toBeNull();
+    const opener = world.rallyMarker(true);
+    expect(opener).not.toBeNull();
+    expect(opener!.pulse).toBe(false);
     const seam = world.entities.find((entity) => entity.kind === 'seam');
     expect(seam).toBeTruthy();
     world.issueRally(1, 1, seam!.id);

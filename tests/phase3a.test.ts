@@ -228,10 +228,10 @@ describe('lamp', () => {
 describe('pace and fray', () => {
   it('reads the new calm and matches the body table', () => {
     const data = loadGameData();
-    expect(data.phase2.waves.firstCalmSeconds).toBe(100);
-    expect(data.phase2.waves.calmSeconds).toBe(40);
+    expect(data.phase2.waves.firstCalmSeconds).toBe(150);
+    expect(data.phase2.waves.calmSeconds).toBe(60);
     expect(data.phase2.waves.maxWaveSeconds).toBe(80);
-    const expected = [15, 25, 35, 46, 80, 93, 104, 126, 140, 271];
+    const expected = [15, 25, 35, 46, 65, 68, 83, 106, 120, 216];
     expected.forEach((bodies, index) => {
       const roster = liveRoster(index + 1);
       const count = rosterBodies(roster);
@@ -243,8 +243,8 @@ describe('pace and fray', () => {
     const hp = plain.burr * 24 + plain.packBurr * 24 + (plain.scute + plain.packScute) * 200 + (plain.quill + plain.packQuill) * 60;
     expect(rosterBodies({ ...plain, fray: 0 })).toBe(121);
     expect(hp).toBe(7540);
-    expect(waveDensity(10)).toBe(1.75);
-    expect(Math.ceil(271 / data.phase3.pulseBodies)).toBe(6);
+    expect(waveDensity(10)).toBe(1.4);
+    expect(Math.ceil(216 / data.phase3.pulseBodies)).toBe(6);
   });
 
   it('keeps a 400-body wave under the cap and in order', () => {
@@ -254,7 +254,7 @@ describe('pace and fray', () => {
     runTicks(world, 30);
     const alive = world.entities.filter((entity) => !entity.dead && entity.team === 'bug').length;
     expect(alive).toBeGreaterThan(0);
-    expect(alive).toBeLessThanOrEqual(300);
+    expect(alive).toBeLessThanOrEqual(250);
     const started = world.tickCount;
     runTicks(world, 5);
     expect(world.tickCount).toBe(started + 5);
@@ -355,7 +355,7 @@ describe('unit stat diff', () => {
     check('Quill', data.units.quill.range, 6, 'range');
     check('Quill', data.units.quill.speed, 2.75, 'speed');
     console.log(rows.length ? `stat diff ${JSON.stringify(rows)}` : 'stat diff none');
-    expect(rows.map((row) => `${row.name}.${row.field}`)).toEqual(['Scute.reach']);
+    expect(rows.map((row) => `${row.name}.${row.field}`)).toEqual([]);
   });
 });
 

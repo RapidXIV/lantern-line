@@ -27,5 +27,7 @@
   "orderRefreshTiles": 1,
   "idleChipSeconds": 5,
   "idleAlertSeconds": 15,
-  "flareCooldownSeconds": 45
+  "flareCooldownSeconds": 45,
+  "gatherWatchdogSeconds": 3,
+  "stallChipSeconds": 1
 }

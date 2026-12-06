@@ -19,7 +19,7 @@ function scripted(seed: number): { mid: string; end: string } {
     }
     world.tick();
     settlePaths(world);
-    if (tick === 2600) mid = hashState(world);
+    if (tick === 4000) mid = hashState(world);
   }
   return { mid, end: hashState(world) };
 }

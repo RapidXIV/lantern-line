@@ -4,7 +4,7 @@ import { loadGameData } from '../src/sim/data';
 import { runTicks } from '../src/sim/settle';
 import { World } from '../src/sim/world';
 
-const TARGETS: Record<number, number> = { 1: 59, 2: 118, 3: 149, 4: 149 };
+const TARGETS: Record<number, number> = { 1: 60, 2: 124, 3: 168, 4: 168 };
 
 function sinterPerMinute(riggers: number): number {
   const world = new World(loadGameData(), { seed: 1, miningRiggers: riggers, enableSpawner: false });

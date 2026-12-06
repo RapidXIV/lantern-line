@@ -67,5 +67,38 @@
     "seamRim": "#C9D4DC",
     "seamFill": "#12161C",
     "enemyDot": "#C47A9A"
+  },
+  "combat": {
+    "hitFlash": "#FFA850",
+    "hitFlashFrames": 2,
+    "friendlyTint": 0.2,
+    "friendlyTintSeconds": 0.35,
+    "flashCapHz": 3,
+    "lungePx": 3,
+    "fxSoft": 200,
+    "fxHard": 250,
+    "fxTransient": 24,
+    "fxTracers": 12,
+    "fxTints": 32,
+    "stainPerSecond": 8,
+    "frayStainCrowd": 80,
+    "lodEnemies": 120,
+    "lampGold": "#E7C36A",
+    "sighterTint": "#9CC0E0",
+    "beacon": "#FFFFF4",
+    "splash": "#FFB020",
+    "targetFlash": "#FF3A3A",
+    "sheets": {
+      "carbine": { "frames": 4, "fps": 12, "eventFrame": 1 },
+      "rigger": { "frames": 3, "fps": 12, "eventFrame": 1 },
+      "gaff": { "frames": 4, "fps": 12, "eventFrame": 1 },
+      "sighter": { "frames": 4, "fps": 12, "eventFrame": 1 },
+      "mortar": { "frames": 5, "fps": 10, "eventFrame": 1 },
+      "sconce": { "frames": 3, "fps": 12, "eventFrame": 0 },
+      "burr": { "frames": 3, "fps": 14, "eventFrame": 1 },
+      "fray": { "frames": 3, "fps": 14, "eventFrame": 1 },
+      "scute": { "frames": 5, "fps": 12, "eventFrame": 3 },
+      "quill": { "frames": 5, "fps": 12, "eventFrame": 2 }
+    }
   }
 }

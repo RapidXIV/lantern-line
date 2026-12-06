@@ -62,7 +62,8 @@ describe('training', () => {
     expect(world.supplyUsed()).toBe(12);
     world.issueTrain('rigger', 1);
     world.tick();
-    expect(world.production).toHaveLength(0);
+    expect(world.production).toHaveLength(1);
+    expect(world.production[0].remaining).toBe(world.production[0].total);
     expect(world.notice).toBe('Supply blocked — build a Billet');
   });
 });

@@ -1,10 +1,10 @@
 {
   "id": "sinter",
   "name": "Sinter",
-  "start": 200,
+  "start": 300,
   "seamAmount": 1800,
   "carry": 5,
-  "mineTicks": 45,
+  "mineTicks": 40,
   "dropoffTicks": 9,
   "standOff": 0.24,
   "arriveSlack": 0.06,

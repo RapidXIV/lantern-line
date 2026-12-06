@@ -20,8 +20,8 @@
     "sconce": { "sinter": 25, "sedge": 0, "seconds": 25 }
   },
   "waves": {
-    "firstCalmSeconds": 100,
-    "calmSeconds": 40,
+    "firstCalmSeconds": 150,
+    "calmSeconds": 60,
     "maxWaveSeconds": 80,
     "pulseGapSeconds": 5,
     "pulses": 4,

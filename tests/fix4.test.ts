@@ -9,7 +9,8 @@ describe('attacking units', () => {
   it('builds a Billet, a Yard, and a Range, then trains a Gaff and a Carbine', () => {
     const data = loadGameData();
     const world = new World(data, { seed: 1, enableSpawner: false });
-    expect(world.sinter).toBe(200);
+    expect(world.sinter).toBe(300);
+    world.sinter = 200;
 
     world.issueBuild('range', [{ x: 20, y: 74 }]);
     world.tick();
